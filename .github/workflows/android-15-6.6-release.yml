@@ -209,8 +209,7 @@ jobs:
               ;;
             KowSU)
               curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/master/kernel/setup.sh" | bash -s "$KSU_REF"
-              patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/kow~2.patch")
-              patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/kow~1.patch")
+              patch -p1 -d KernelSU < "$GITHUB_WORKSPACE/.github/patches/ksu/kowsu.patch"
               ;;
             BakaSU | ReSukiSU)
               curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s "$KSU_REF"
@@ -272,7 +271,7 @@ jobs:
               ;;
             KowSU)
               cd KernelSU
-              patch -p1 < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/kow.patch")
+              patch -p1 < "$GITHUB_WORKSPACE/.github/patches/ksu/kowsu-susfs.patch"
               ;;
             BakaSU | ReSukiSU)
               echo "No need to enable SusFS for BakaSU (already embedded)"

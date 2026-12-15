@@ -8,6 +8,8 @@ their ref moves:
   mksu.patch        5ec1cff/KernelSU    @ main     (from midori official.patch)
   jingmatrix.patch  JingMatrix/KernelSU @ dev      (from midori official.patch, base 74df84d)
   mambosu.patch     RapliVx/KernelSU    @ master   (from midori kow.patch)
+  kowsu.patch       KOWX712/KernelSU    @ master   (midori kow temp fix + extra, base 05fa1d8)
+  kowsu-susfs.patch KOWX712/KernelSU    @ master   (midori kow de-inlined susfs, base 05fa1d8)
 
 How they were generated: clone the fork ref, apply the upstream patch
 with `patch -p1`, hand merge the failing hunks (with the fork tree),
@@ -19,9 +21,18 @@ RKP/KDP/DEFEX framework (74df84d), which added two includes before the
 spot where the susfs include block goes in supercall/dispatch.c.
 
 susfs4ksu 2.4.0 gates the priority uid filter behind
-CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER, so all three patches define that
-Kconfig entry (default y) and guard their priority filter calls with
-it, matching the updated upstream patches.
+CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER, so the MKSU, JingMatrix and
+MamboSU patches define that Kconfig entry (default y) and guard their
+priority filter calls with it, matching the updated upstream patches.
+The KowSU patches already come from midori's updated branch.
+
+KowSU used to fetch midori's kow~2, kow~1 and kow.patch refs live.
+Those ~N refs move whenever midori rebases the branch, and the branch
+and the KowSU tree moved in December 2026, so the changes are checked
+in as two patches now: kowsu.patch (temp fix and extra commits) is
+applied when adding KernelSU, kowsu-susfs.patch (de-inlined susfs
+commit) in the susfs enablement step. Generated on KowSU 05fa1d8 from
+midori kow commits 84766a6, f474ce9 and e29db60.
 
 mksu and mambosu deliberately drop the pkg_observer.c hunk that calls
 susfs_parse_priority_app_strings(): both forks refactored throne
@@ -30,5 +41,6 @@ upstream (SukiSU-Ultra or current midori01) calls it either, since ksud
 drives the priority uid filter through its own susfs command.
 
 FinaSU (LyraVoid/FinaSU @ master) already embeds KSU side susfs with
-its own extension/susfs.c, so it needs no patch. Official, KowSU, xxKSU
-and the SukiSU family carry their own integration upstream.
+its own extension/susfs.c, so it needs no patch. Official and xxKSU
+use midori's live patches; the SukiSU family carries its own
+integration upstream.

@@ -1,0 +1,499 @@
+diff --git a/kernel/feature/fgetpriority.h b/kernel/feature/fgetpriority.h
+new file mode 100644
+index 00000000..6a573e45
+--- /dev/null
++++ b/kernel/feature/fgetpriority.h
+@@ -0,0 +1,73 @@
++#ifndef __KSU_H_FGETPRIORITY
++#define __KSU_H_FGETPRIORITY
++
++#include <linux/bitmap.h>
++#include <linux/cred.h>
++#include <linux/kprobes.h>
++#include <linux/sched.h>
++#include <linux/uaccess.h>
++
++#define FGETPRIORITY 10014
++
++#if defined(CONFIG_ARM64) && defined(CONFIG_KPROBES) && defined(CONFIG_SECCOMP)
++#define FGP_BITS 10000
++#define FGP_USER_OFFSET 100000
++
++// One bit per appid 10000..19999; other UIDs are never hidden, same as xx
++static DECLARE_BITMAP(fgp_bitmap, FGP_BITS);
++static bool fgp_on;
++
++// Compare appids so app UIDs of every user are covered; SDK sandbox and isolated
++// UIDs stay visible like xx, a hidden live isolated process is detectable
++static int fgp_find_user_pre(struct kprobe *p, struct pt_regs *regs)
++{
++    uid_t cuid = current_uid().val % FGP_USER_OFFSET, who = (uid_t)regs->regs[0] % FGP_USER_OFFSET;
++
++    if (!current->seccomp.mode || cuid < 10000 || who < 10000 || cuid == who)
++        return 0;
++    if (who - 10000 < FGP_BITS && test_bit(who - 10000, fgp_bitmap))
++        regs->regs[0] = (uid_t)-1;
++    return 0;
++}
++
++static struct kprobe fgp_kp = {
++    .symbol_name = "find_user",
++    .pre_handler = fgp_find_user_pre,
++};
++
++static void fgp_init(void)
++{
++    fgp_on = !register_kprobe(&fgp_kp);
++    pr_info("fgetpriority: %s\n", fgp_on ? "init ok" : "kprobe failed");
++}
++
++static void fgp_exit(void)
++{
++    if (fgp_on)
++        unregister_kprobe(&fgp_kp);
++}
++
++static int fgp_control(void __user *arg)
++{
++    u64 reply = (u64)arg;
++    u32 in[2];
++
++    if (!fgp_on || copy_from_user(in, arg, sizeof(in)))
++        return -EFAULT;
++    if (!in[0]) {
++        if (in[1])
++            bitmap_fill(fgp_bitmap, FGP_BITS);
++        else
++            bitmap_zero(fgp_bitmap, FGP_BITS);
++    } else if (in[0] % FGP_USER_OFFSET - 10000 < FGP_BITS) {
++        assign_bit(in[0] % FGP_USER_OFFSET - 10000, fgp_bitmap, in[1]);
++    }
++    return copy_to_user(arg, &reply, sizeof(reply)) ? -EFAULT : 0;
++}
++#else
++static inline void fgp_init(void) {}
++static inline void fgp_exit(void) {}
++static inline int fgp_control(void __user *arg) { return -ENOSYS; }
++#endif
++
++#endif
+diff --git a/kernel/feature/module_blacklist.c b/kernel/feature/module_blacklist.c
+index 213cb466..1c2325fa 100644
+--- a/kernel/feature/module_blacklist.c
++++ b/kernel/feature/module_blacklist.c
+@@ -1,4 +1,7 @@
+ #include <asm/barrier.h>
++#include <linux/capability.h>
++#include <linux/compiler.h>
++#include <linux/errno.h>
+ #include <linux/init.h>
+ #include <linux/moduleparam.h>
+ #include <linux/slab.h>
+@@ -8,6 +11,16 @@
+ #include "feature/module_blacklist.h"
+ #include "infra/symbol_resolver.h"
+ #include "klog.h" // IWYU pragma: keep
++#include "ksu.h"
++
++#if defined(CONFIG_MODULES) && (defined(CONFIG_ARM64) || defined(CONFIG_X86_64) || defined(CONFIG_RISCV))
++#define KSU_MODULE_BLACKLIST_GUARD
++
++#include <asm/unistd.h>
++
++#include "hook/syscall_hook.h"
++#include "runtime/ksud_boot.h"
++#endif
+ 
+ // Block kernel modules from loading by reusing the kernel's native
+ // `module_blacklist` (consulted by blacklisted() before a module is laid out),
+@@ -22,9 +35,63 @@
+ // Developer only: a blocked module fails to load with EPERM, which first stage
+ // init treats as fatal for anything in modules.load / modules.load.recovery
+ // that is not in modules.blocklist. Picking safe names is up to the user.
++//
++// With KSU_MODULE_BLACKLIST_GUARD, that EPERM is masked until boot completes,
++// so first stage init does not abort on the blocked module itself.
+ 
+ static char block_modules[256];
+ 
++// The standalone fgetpriority module hides every app and defeats the toolkit exceptions
++#if defined(CONFIG_ARM64) && defined(CONFIG_KPROBES) && defined(CONFIG_SECCOMP)
++#define KSU_DEFAULT_BLOCK "fgetpriority"
++#else
++#define KSU_DEFAULT_BLOCK ""
++#endif
++
++#ifdef KSU_MODULE_BLACKLIST_GUARD
++static syscall_fn_t orig_sys_init_module;
++static syscall_fn_t orig_sys_finit_module;
++static bool guard_armed;
++static bool init_module_hooked;
++static bool finit_module_hooked;
++
++static long ksu_sys_init_module(const struct pt_regs *regs)
++{
++    long ret = orig_sys_init_module(regs);
++
++    if (ret == -EPERM && !READ_ONCE(ksu_boot_completed) && capable(CAP_SYS_MODULE))
++        return 0;
++
++    return ret;
++}
++
++static long ksu_sys_finit_module(const struct pt_regs *regs)
++{
++    long ret = orig_sys_finit_module(regs);
++
++    if (ret == -EPERM && !READ_ONCE(ksu_boot_completed) && capable(CAP_SYS_MODULE))
++        return 0;
++
++    return ret;
++}
++
++static void arm_module_blacklist_guard(void)
++{
++    syscall_fn_t *table;
++
++    ksu_syscall_table_hook(__NR_init_module, ksu_sys_init_module, &orig_sys_init_module);
++    ksu_syscall_table_hook(__NR_finit_module, ksu_sys_finit_module, &orig_sys_finit_module);
++
++    table = READ_ONCE(ksu_syscall_table);
++    WRITE_ONCE(init_module_hooked, table && READ_ONCE(table[__NR_init_module]) == ksu_sys_init_module);
++    WRITE_ONCE(finit_module_hooked, table && READ_ONCE(table[__NR_finit_module]) == ksu_sys_finit_module);
++    WRITE_ONCE(guard_armed, READ_ONCE(init_module_hooked) && READ_ONCE(finit_module_hooked) &&
++                                orig_sys_init_module && orig_sys_finit_module);
++    if (READ_ONCE(guard_armed))
++        pr_info("module_blacklist: guard armed\n");
++}
++#endif
++
+ // The param may be parsed before the slab allocator is up (built-in), so copy
+ // into a static buffer instead of allocating. Truncate rather than fail: a
+ // param error would abort the whole KernelSU load.
+@@ -54,7 +121,11 @@ void __init ksu_module_blacklist_init(void)
+     char *merged;
+     size_t existing_len;
+ 
+-    if (!block_modules[0])
++#ifdef KSU_MODULE_BLACKLIST_GUARD
++    pr_info("module_blacklist: guard available\n");
++#endif
++
++    if (!block_modules[0] && sizeof(KSU_DEFAULT_BLOCK) == 1)
+         return;
+ 
+     native_blacklist = (char **)find_kernel_symbol_exact("module_blacklist");
+@@ -67,12 +138,18 @@ void __init ksu_module_blacklist_init(void)
+     existing_len = existing ? strlen(existing) : 0;
+ 
+     // Merge with any existing blacklist (e.g. one set on the kernel cmdline).
+-    merged = kasprintf(GFP_KERNEL, "%s%s%s", existing_len ? existing : "", existing_len ? "," : "", block_modules);
++    merged = kasprintf(GFP_KERNEL, "%s%s%s%s%s", existing_len ? existing : "", existing_len ? "," : "", block_modules,
++                       block_modules[0] && sizeof(KSU_DEFAULT_BLOCK) > 1 ? "," : "", KSU_DEFAULT_BLOCK);
+     if (!merged) {
+         pr_err("module_blacklist: cannot allocate blacklist\n");
+         return;
+     }
+ 
++#ifdef KSU_MODULE_BLACKLIST_GUARD
++    if (block_modules[0] && !ksu_late_loaded)
++        arm_module_blacklist_guard();
++#endif
++
+     // Release-publish: pairs with the address dependency in the lockless
+     // blacklisted() reader so it can never observe the new pointer before the
+     // string contents are visible.
+@@ -80,9 +157,25 @@ void __init ksu_module_blacklist_init(void)
+     // Force every other CPU through a memory barrier so any module load already
+     // in flight observes the new list right away (suggested by @backslashxx).
+     kick_all_cpus_sync();
++
+     pr_info("module_blacklist: blocking modules: %s\n", merged);
+ }
+ 
++void ksu_module_blacklist_drop_guard(void)
++{
++#ifdef KSU_MODULE_BLACKLIST_GUARD
++    if (READ_ONCE(init_module_hooked)) {
++        ksu_syscall_table_unhook(__NR_init_module);
++        WRITE_ONCE(init_module_hooked, false);
++    }
++    if (READ_ONCE(finit_module_hooked)) {
++        ksu_syscall_table_unhook(__NR_finit_module);
++        WRITE_ONCE(finit_module_hooked, false);
++    }
++    WRITE_ONCE(guard_armed, false);
++#endif
++}
++
+ void __exit ksu_module_blacklist_exit(void)
+ {
+     // Intentionally does NOT restore the original module_blacklist pointer.
+diff --git a/kernel/feature/module_blacklist.h b/kernel/feature/module_blacklist.h
+index 177a8b9c..1bafa569 100644
+--- a/kernel/feature/module_blacklist.h
++++ b/kernel/feature/module_blacklist.h
+@@ -6,6 +6,9 @@
+ // the symbol resolver is up and before vendor modules are loaded.
+ void ksu_module_blacklist_init(void);
+ 
++// Drop the early-boot EPERM suppression. Safe to call more than once.
++void ksu_module_blacklist_drop_guard(void);
++
+ // Teardown hook. Intentionally keeps the merged list installed; see the
+ // implementation for why the pointer is not restored.
+ void ksu_module_blacklist_exit(void);
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+index 690792b5..aad5a426 100644
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -154,9 +154,9 @@ long ksu_handle_faccessat_sucompat(int orig_nr, struct pt_regs *regs)
+     filename_user = (const char __user **)&PT_REGS_PARM2(regs);
+ 
+     if (ksu_is_user_string_su(filename_user)) {
++        write_sulog('a');
+         old_cred = override_creds(ksu_cred);
+         if (is_ksud_exists()) {
+-            write_sulog('a');
+             pr_info("faccessat su->ksud!\n");
+             orig_filename = *filename_user;
+             *filename_user = ksud_user_path();
+@@ -186,10 +186,10 @@ long ksu_handle_stat_sucompat(int orig_nr, struct pt_regs *regs)
+     filename_user = (const char __user **)&PT_REGS_PARM2(regs);
+ 
+     if (ksu_is_user_string_su(filename_user)) {
++        write_sulog('s');
+         old_cred = override_creds(ksu_cred);
+         if (is_ksud_exists()) {
+             pr_info("newfstatat su->ksud!\n");
+-            write_sulog('s');
+             orig_filename = *filename_user;
+             *filename_user = ksud_user_path();
+             ret = ksu_syscall_table[orig_nr](regs);
+diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+index 5f6d14cd..7528ade1 100644
+--- a/kernel/manager/throne_tracker.c
++++ b/kernel/manager/throne_tracker.c
+@@ -245,6 +245,17 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
+     return exist;
+ }
+ 
++static bool is_appid_installed(uid_t appid, struct list_head *list)
++{
++    struct uid_data *np;
++
++    list_for_each_entry (np, list, list) {
++        if (np->uid % PER_USER_RANGE == appid)
++            return true;
++    }
++    return false;
++}
++
+ void track_throne(bool prune_only)
+ {
+     mutex_lock(&throne_tracker_mutex);
+@@ -324,6 +335,8 @@ void track_throne(bool prune_only)
+ 
+     if (manager_package_uid == KSU_INVALID_APPID) {
+         cached_manager_apk_path[0] = 0;
++        if (ksu_is_manager_appid_valid() && is_appid_installed(ksu_get_manager_appid(), &uid_list))
++            goto prune;
+         if (ksu_is_manager_appid_valid()) {
+             pr_info("manager is uninstalled, invalidate it!\n");
+             ksu_invalidate_manager_uid();
+@@ -332,6 +345,9 @@ void track_throne(bool prune_only)
+     } else {
+         if (!ksu_is_manager_appid_valid()) {
+             need_rescan = true;
++        } else if (np->uid != ksu_get_manager_appid() && is_appid_installed(ksu_get_manager_appid(), &uid_list)) {
++            // switched on purpose (ksu toolkit), keep it while the app stays installed
++            pr_info("manager overridden, skip!\n");
+         } else if (unlikely(np->uid != ksu_get_manager_appid())) {
+             // this should not happen in normal android system
+             pr_info("manager uid changed, invalidate it!\n");
+diff --git a/kernel/runtime/boot_event.c b/kernel/runtime/boot_event.c
+index 61ec5d3a..5bf796c2 100644
+--- a/kernel/runtime/boot_event.c
++++ b/kernel/runtime/boot_event.c
+@@ -1,5 +1,6 @@
+ #include "feature/selinux_hide.h"
+ #include "feature/avc_spoof.h"
++#include "feature/module_blacklist.h"
+ #include <linux/err.h>
+ #include <linux/fs.h>
+ #include <linux/namei.h>
+@@ -73,4 +74,5 @@ void on_boot_completed(void)
+     track_throne(true);
+     ksu_selinux_hide_drop_backup_if_unused();
+     ksu_avc_spoof_late_init();
++    ksu_module_blacklist_drop_guard();
+ }
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index 400a7a43..1caafcc7 100644
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -76,6 +76,12 @@ static int do_get_info(void __user *arg)
+     cmd.features = KSU_FEATURE_MAX;
+     cmd.uapi_version = KERNEL_SU_UAPI_VERSION;
+ 
++    if (ksuver_override)
++        cmd.version = ksuver_override;
++
++    if (ksuflags_override)
++        cmd.flags = ksuflags_override;
++
+     if (copy_to_user(arg, &cmd, sizeof(cmd))) {
+         pr_err("get_version: copy_to_user failed\n");
+         return -EFAULT;
+@@ -885,6 +891,55 @@ out:
+     return ret;
+ }
+ 
++static int do_get_hook_type(void __user *arg)
++{
++    struct ksu_hook_type_cmd cmd = { 0 };
++
++#ifdef CONFIG_KSU_SUSFS
++    const char *type = "De-inlined SUSFS";
++#elif defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS)
++    const char *type = "Tracepoint";
++#else
++    const char *type = "Kprobes";
++#endif
++
++    strscpy(cmd.hook_type, type, sizeof(cmd.hook_type));
++
++    if (copy_to_user(arg, &cmd, sizeof(cmd))) {
++        pr_err("get_hook_type: copy_to_user failed\n");
++        return -EFAULT;
++    }
++
++    return 0;
++}
++
++static int do_get_susfs_version(void __user *arg)
++{
++    struct ksu_susfs_version_cmd cmd = { 0 };
++
++#ifdef CONFIG_KSU_SUSFS
++    strscpy(cmd.version, SUSFS_VERSION, sizeof(cmd.version));
++#else
++    strscpy(cmd.version, "Not supported", sizeof(cmd.version));
++#endif
++
++    if (copy_to_user(arg, &cmd, sizeof(cmd))) {
++        return -EFAULT;
++    }
++    return 0;
++}
++
++static int do_get_driver_name(void __user *arg)
++{
++    struct ksu_driver_name_cmd cmd = { 0 };
++    strscpy(cmd.name, "KOWX712", sizeof(cmd.name));
++
++    if (copy_to_user(arg, &cmd, sizeof(cmd))) {
++        return -EFAULT;
++    }
++    return 0;
++}
++
+ // IOCTL handlers mapping table
+ // clang-format off
+ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+@@ -1058,6 +1113,24 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+         .handler = ksu_uid_policy_get_event_fd,
+         .perm_check = manager_or_root
+     },
++    {
++        .cmd = KSU_IOCTL_HOOK_TYPE,
++        .name = "HOOK_TYPE",
++        .handler = do_get_hook_type,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_IOCTL_SUSFS_VERSION,
++        .name = "SUSFS_VERSION",
++        .handler = do_get_susfs_version,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_IOCTL_DRIVER_NAME,
++        .name = "DRIVER_NAME",
++        .handler = do_get_driver_name,
++        .perm_check = manager_or_root
++    },
+     {
+         .cmd = 0,
+         .name = NULL,
+diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
+index bbd7caf4..6fe226ff 100644
+--- a/kernel/supercall/supercall.c
++++ b/kernel/supercall/supercall.c
+@@ -13,6 +13,7 @@
+ 
+ #include "uapi/supercall.h"
+ #include "supercall/internal.h"
++#include "feature/fgetpriority.h"
+ #include "arch.h"
+ #include "util.h"
+ #include "klog.h" // IWYU pragma: keep
+@@ -216,6 +217,9 @@ static int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void
+             return 0;
+     }
+ 
++    if (magic2 == FGETPRIORITY && current_uid().val == 0)
++        fgp_control(*arg);
++
+     return 0;
+ }
+ 
+@@ -242,6 +246,8 @@ void __init ksu_supercalls_init(void)
+ 
+     ksu_supercall_dump_commands();
+ 
++    fgp_init();
++
+     rc = register_kprobe(&reboot_kp);
+     if (rc) {
+         pr_err("reboot kprobe failed: %d\n", rc);
+@@ -252,6 +258,7 @@ void __init ksu_supercalls_init(void)
+ 
+ void __exit ksu_supercalls_exit(void)
+ {
++    fgp_exit();
+     unregister_kprobe(&reboot_kp);
+     ksu_supercall_cleanup_state();
+ }
+diff --git a/uapi/supercall.h b/uapi/supercall.h
+index 9afe379b..c06a9c71 100644
+--- a/uapi/supercall.h
++++ b/uapi/supercall.h
+@@ -226,6 +226,18 @@ struct ksu_lookup_symbols_cmd {
+ 
+ static const __u32 KSU_LOOKUP_SYMBOLS_MAX = 1024;
+ 
++struct ksu_hook_type_cmd {
++    char hook_type[32];
++};
++
++struct ksu_susfs_version_cmd {
++    char version[32];
++};
++
++struct ksu_driver_name_cmd {
++    char name[32];
++};
++
+ static const __u8 KSU_UMOUNT_WIPE = 0; /* ignore everything and wipe list */
+ static const __u8 KSU_UMOUNT_ADD = 1; /* add entry (path + flags) */
+ static const __u8 KSU_UMOUNT_DEL = 2; /* delete entry, strcmp */
+@@ -264,5 +276,8 @@ static const __u32 KSU_IOCTL_LOOKUP_SYMBOLS = _IOW('K', 22, struct ksu_lookup_sy
+ static const __u32 KSU_IOCTL_CHECK_FASTBOOTD = _IOC(_IOC_READ, 'K', 23, 0);
+ static const __u32 KSU_IOCTL_GET_UID_POLICY_SNAPSHOT = _IOWR('K', 24, struct ksu_get_uid_policy_snapshot_cmd);
+ static const __u32 KSU_IOCTL_GET_UID_POLICY_EVENT_FD = _IOW('K', 25, struct ksu_get_uid_policy_event_fd_cmd);
++static const __u32 KSU_IOCTL_HOOK_TYPE = _IOC(_IOC_READ, 'K', 101, 0);
++static const __u32 KSU_IOCTL_SUSFS_VERSION = _IOC(_IOC_READ, 'K', 102, 0);
++static const __u32 KSU_IOCTL_DRIVER_NAME = _IOC(_IOC_READ, 'K', 104, 0);
+ 
+ #endif
