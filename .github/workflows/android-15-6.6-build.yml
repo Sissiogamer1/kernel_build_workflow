@@ -17,7 +17,7 @@ on:
         description: "Specify defconfig name to use to compile kernel source. Must exist in ./arch/arm64/configs"
         required: true
         type: string
-        default: capybara_defconfig
+        default: suzumi_defconfig
       kernelsu_variant:
         description: "Kernel SU Variant"
         required: true
