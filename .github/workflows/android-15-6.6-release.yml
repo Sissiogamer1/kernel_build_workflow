@@ -34,7 +34,7 @@ jobs:
           - variant: BakaSU
             use_susfs: true
             ksu_ref: main
-          - variant: SukiSU-Ultra
+          - variant: SukiSU-Nova
             use_susfs: true
             ksu_ref: builtin
           - variant: xxKSU
@@ -178,7 +178,7 @@ jobs:
           git clone https://github.com/WildPlusKernel/AnyKernel3.git -b "$ANYKERNEL_BRANCH"
           git clone -b "$SUSFS_BRANCH" --single-branch https://gitlab.com/simonpunk/susfs4ksu.git
           git clone https://github.com/WildKernels/kernel_patches.git
-          git clone https://github.com/ShirkNeko/SukiSU_patch.git
+          git clone https://github.com/SukiSU-Nova/SukiSU_patch.git
 
       - name: Generate Kernel Source Key
         run: echo "$KERNEL_SOURCE" > kernel_url.txt
@@ -253,8 +253,8 @@ jobs:
             BakaSU | ReSukiSU)
               curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s "$KSU_REF"
               ;;
-            SukiSU-Ultra)
-              curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s "$KSU_REF"
+            SukiSU-Nova)
+              curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash -s "$KSU_REF"
               ;;
             xxKSU)
               curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash -s "$KSU_REF"
@@ -318,8 +318,8 @@ jobs:
             xxKSU)
               patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/xx.patch")
               ;;
-            SukiSU-Ultra)
-              echo "KernelSU side SUSFS is already present in SukiSU-Ultra"
+            SukiSU-Nova)
+              echo "KernelSU side SUSFS is already present in SukiSU-Nova"
               cd ./KernelSU
               ;;
             MKSU)
@@ -404,7 +404,7 @@ jobs:
               -d KSU_SUSFS_SUS_SU
           fi
 
-          if [ "$KSU_VARIANT" = "SukiSU-Ultra" ] || [ "$KSU_VARIANT" = "MKSU" ]; then
+          if [ "$KSU_VARIANT" = "SukiSU-Nova" ] || [ "$KSU_VARIANT" = "MKSU" ]; then
             kconfig -d KSU_SUSFS_SUS_SU
           fi
 

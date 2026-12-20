@@ -46,8 +46,9 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER. On MamboSU that call lives in
 ksu_track_throne_tw_func because its packages.list handler schedules
 the throne scan through task_work.
 
-FinaSU (LyraVoid/FinaSU @ master) and BakaSU (Baka-SU/BakaSU @ main)
-already embed KSU side susfs, so they need no patch. Official and xxKSU
-use midori's live patches; xxKSU is cloned from RexxSU/KernelSU at
-rebase after backslashxx/KernelSU was removed. The SukiSU family
+FinaSU (LyraVoid/FinaSU @ master) and BakaSU (Baka-SU/BakaSU @ main,
+formerly ReSukiSU) already embed KSU side susfs, so they need no patch.
+Official and xxKSU use midori's live patches; xxKSU is cloned from
+RexxSU/KernelSU at rebase after backslashxx/KernelSU was removed.
+SukiSU-Nova (SukiSU-Nova/SukiSU-Nova @ main, formerly SukiSU-Ultra)
 carries its own integration upstream.
