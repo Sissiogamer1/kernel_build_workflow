@@ -414,7 +414,7 @@ jobs:
                 "Next")                  echo "BRANCH=-s dev-susfs" >> $GITHUB_ENV ;;
                 "SukiSU" | "SukiSU-Ultra") echo "BRANCH=-s builtin" >> $GITHUB_ENV ;;
                 "KowSU")                 echo "BRANCH=-s master" >> $GITHUB_ENV ;;
-                "xxKSU")                 echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                "xxKSU")                 echo "BRANCH=-s rebase" >> $GITHUB_ENV ;;
                 "MKSU")                  echo "BRANCH=-s main" >> $GITHUB_ENV ;;
                 "JingMatrix KernelSU")   echo "BRANCH=-s dev" >> $GITHUB_ENV ;;
                 "FinaSU")                echo "BRANCH=-s master" >> $GITHUB_ENV ;;
@@ -431,7 +431,7 @@ jobs:
                 "Next")                           echo "BRANCH=-s dev-susfs" >> $GITHUB_ENV  ;;
                 "Official" | "BakaSU")            echo "BRANCH=-s main" >> $GITHUB_ENV ;;
                 "KowSU")                          echo "BRANCH=-s master" >> $GITHUB_ENV ;;
-                "xxKSU")                          echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                "xxKSU")                          echo "BRANCH=-s rebase" >> $GITHUB_ENV ;;
                 "MKSU")                           echo "BRANCH=-s main" >> $GITHUB_ENV ;;
                 "JingMatrix KernelSU")            echo "BRANCH=-s dev" >> $GITHUB_ENV ;;
                 "FinaSU")                         echo "BRANCH=-s master" >> $GITHUB_ENV ;;
@@ -486,7 +486,6 @@ jobs:
             "BakaSU" | "ReSukiSU")
               echo "Adding BakaSU..."
               curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash $BRANCH
-              patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/resuki~1.patch")
               ;;
             "KowSU")
               echo "Adding KowSU..."
@@ -495,7 +494,7 @@ jobs:
               ;;
             "xxKSU")
               echo "Adding xxKSU..."
-              curl -LSs "https://raw.githubusercontent.com/backslashxx/KernelSU/refs/heads/master/kernel/setup.sh" | bash $BRANCH
+              curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash $BRANCH
               patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/xx~1.patch")
               ;;
             "MKSU")

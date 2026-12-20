@@ -39,7 +39,7 @@ jobs:
             ksu_ref: builtin
           - variant: xxKSU
             use_susfs: true
-            ksu_ref: master
+            ksu_ref: rebase
           - variant: MKSU
             use_susfs: true
             ksu_ref: main
@@ -252,13 +252,12 @@ jobs:
               ;;
             BakaSU | ReSukiSU)
               curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s "$KSU_REF"
-              patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/resuki~1.patch")
               ;;
             SukiSU-Ultra)
               curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s "$KSU_REF"
               ;;
             xxKSU)
-              curl -LSs "https://raw.githubusercontent.com/backslashxx/KernelSU/refs/heads/master/kernel/setup.sh" | bash -s "$KSU_REF"
+              curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash -s "$KSU_REF"
               patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/xx~1.patch")
               ;;
             *)

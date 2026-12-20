@@ -1,5 +1,5 @@
 diff --git a/kernel/Kconfig b/kernel/Kconfig
-index 88e22811..c31fe318 100644
+index 88e2281..c31fe31 100644
 --- a/kernel/Kconfig
 +++ b/kernel/Kconfig
 @@ -43,4 +43,107 @@ config KSU_X86_PATCH_SYSCALL_DISPATCHER
@@ -111,7 +111,7 @@ index 88e22811..c31fe318 100644
 +
  endmenu
 diff --git a/kernel/core/init.c b/kernel/core/init.c
-index deb0af6e..ab24d6f3 100644
+index 7c4daa9..f136e22 100644
 --- a/kernel/core/init.c
 +++ b/kernel/core/init.c
 @@ -7,6 +7,10 @@
@@ -125,7 +125,7 @@ index deb0af6e..ab24d6f3 100644
  #include "policy/allowlist.h"
  #include "policy/app_profile.h"
  #include "policy/feature.h"
-@@ -144,6 +148,10 @@ int __init kernelsu_init(void)
+@@ -163,6 +167,10 @@ int __init kernelsu_init(void)
      ksu_supercalls_init();
      ksu_app_profile_init();
  
@@ -137,7 +137,7 @@ index deb0af6e..ab24d6f3 100644
          pr_info("late load mode, skipping kprobe hooks\n");
  
 diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
-index d3f3ac49..d8f6e624 100644
+index 208c919..49117bb 100644
 --- a/kernel/hook/setuid_hook.c
 +++ b/kernel/hook/setuid_hook.c
 @@ -20,6 +20,35 @@
@@ -176,7 +176,7 @@ index d3f3ac49..d8f6e624 100644
  
  int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
  {
-@@ -50,7 +79,15 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
+@@ -47,7 +76,15 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
      }
  
      // Handle kernel umount
@@ -193,12 +193,12 @@ index d3f3ac49..d8f6e624 100644
      return 0;
  }
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index 512b9929..822000d3 100644
+index dc785e3..3dac05c 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
-@@ -6,6 +6,9 @@
- #include <linux/slab.h>
+@@ -8,6 +8,9 @@
  #include <linux/rculist.h>
+ #include <linux/task_work.h>
  #include <linux/version.h>
 +#ifdef CONFIG_KSU_SUSFS
 +#include <linux/susfs.h>
@@ -206,22 +206,22 @@ index 512b9929..822000d3 100644
  #include "klog.h" // IWYU pragma: keep
  #include "manager/throne_tracker.h"
  
-@@ -31,6 +34,9 @@ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct i
-     if (file_name->len == 13 && !memcmp(file_name->name, "packages.list", 13)) {
-         pr_info("packages.list detected: %d\n", mask);
-         track_throne(false);
+@@ -30,6 +33,9 @@ static void ksu_track_throne_tw_func(struct callback_head *cb)
+     if (current->flags & PF_EXITING)
+         return;
+     track_throne(false);
 +#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
-+        susfs_parse_priority_app_strings();
++    susfs_parse_priority_app_strings();
 +#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
-     }
-     return 0;
  }
+ 
+ // Never scan from the fsnotify handler: fsnotify_mark_srcu and the rename's dir
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 768b9a26..4bbb04d3 100644
+index fe4cfd6..8b5c532 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
-@@ -40,6 +40,9 @@ static void reset_avc_cache()
-     selinux_status_update_policyload(&selinux_state, 0);
+@@ -40,6 +40,9 @@ static void reset_avc_cache(u32 seqno)
+     selinux_status_update_policyload(&selinux_state, seqno);
  #endif
      selinux_xfrm_notify_policyload();
 +#ifdef CONFIG_KSU_SUSFS
@@ -231,10 +231,10 @@ index 768b9a26..4bbb04d3 100644
  
  void apply_kernelsu_rules()
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
-index 7bc6d6d0..f49bc574 100644
+index e5dcc4d..35986b3 100644
 --- a/kernel/selinux/selinux.c
 +++ b/kernel/selinux/selinux.c
-@@ -220,3 +220,97 @@ void escape_to_root_for_adb_root(void)
+@@ -234,3 +234,97 @@ void escape_to_root_for_adb_root(void)
      }
      commit_creds(cred);
  }
@@ -333,10 +333,10 @@ index 7bc6d6d0..f49bc574 100644
 +}
 +#endif // #ifdef CONFIG_KSU_SUSFS
 diff --git a/kernel/selinux/selinux.h b/kernel/selinux/selinux.h
-index a17ed226..309a0b69 100644
+index 3aa6a3f..547829d 100644
 --- a/kernel/selinux/selinux.h
 +++ b/kernel/selinux/selinux.h
-@@ -39,4 +39,14 @@ void escape_to_root_for_adb_root();
+@@ -68,4 +68,14 @@ static inline int ksu_selinux_superblock_init(void)
  
  extern u32 ksu_file_sid;
  
@@ -352,20 +352,20 @@ index a17ed226..309a0b69 100644
 +#endif // #ifdef CONFIG_KSU_SUSFS
  #endif
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index 87b4a9b1..7d202f7c 100644
+index 30697f9..d5c16e8 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
-@@ -21,6 +21,9 @@
- #include "sulog/event.h"
- #include "sulog/fd.h"
+@@ -27,6 +27,9 @@
  #include "supercall/supercall.h"
+ #include "infra/symbol_resolver.h"
+ #include "preinit/preinit.h"
 +#ifdef CONFIG_KSU_SUSFS
 +#include <linux/susfs.h>
 +#endif // #ifdef CONFIG_KSU_SUSFS
  
  extern void write_sulog(uint8_t sym);
  
-@@ -145,6 +148,9 @@ static int do_report_event(void __user *arg)
+@@ -174,6 +177,9 @@ static int do_report_event(void __user *arg)
              } else {
                  pr_info("boot_complete triggered\n");
                  on_boot_completed();
@@ -376,7 +376,7 @@ index 87b4a9b1..7d202f7c 100644
          }
          break;
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index 7b98ee3e..ccfc853d 100644
+index 7b98ee3..ccfc853 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
 @@ -21,6 +21,10 @@

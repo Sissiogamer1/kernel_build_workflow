@@ -7,7 +7,7 @@ their ref moves:
 
   mksu.patch        5ec1cff/KernelSU    @ main     (from midori official.patch)
   jingmatrix.patch  JingMatrix/KernelSU @ dev      (from midori official.patch, base 74df84d)
-  mambosu.patch     RapliVx/KernelSU    @ master   (from midori kow.patch)
+  mambosu.patch     RapliVx/KernelSU    @ master   (from midori kow susfs, base bcb0f02)
   kowsu.patch       KOWX712/KernelSU    @ master   (midori kow temp fix + extra, base 05fa1d8)
   kowsu-susfs.patch KOWX712/KernelSU    @ master   (midori kow de-inlined susfs, base 05fa1d8)
 
@@ -19,6 +19,12 @@ then `git diff` against the pristine fork. Verified with `patch -p1
 jingmatrix.patch was regenerated after the fork added its Samsung
 RKP/KDP/DEFEX framework (74df84d), which added two includes before the
 spot where the susfs include block goes in supercall/dispatch.c.
+
+mambosu.patch was regenerated on RapliVx bcb0f02 after the fork picked
+up the newer KowSU implementation. The pkg_observer.c refresh now goes
+in ksu_track_throne_tw_func, where the fork moved its packages.list
+scan, and the susfs.h include in supercall/dispatch.c follows the
+fork's added symbol_resolver/preinit includes.
 
 susfs4ksu 2.4.0 gates the priority uid filter behind
 CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER, so the MKSU, JingMatrix and
@@ -34,13 +40,14 @@ applied when adding KernelSU, kowsu-susfs.patch (de-inlined susfs
 commit) in the susfs enablement step. Generated on KowSU 05fa1d8 from
 midori kow commits 84766a6, f474ce9 and e29db60.
 
-mksu and mambosu deliberately drop the pkg_observer.c hunk that calls
-susfs_parse_priority_app_strings(): both forks refactored throne
-tracking and no longer have ksu_defer_track_throne, and nothing
-upstream (SukiSU-Ultra or current midori01) calls it either, since ksud
-drives the priority uid filter through its own susfs command.
+mksu.patch and mambosu.patch both keep the pkg_observer.c refresh that
+calls susfs_parse_priority_app_strings() under
+CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER. On MamboSU that call lives in
+ksu_track_throne_tw_func because its packages.list handler schedules
+the throne scan through task_work.
 
-FinaSU (LyraVoid/FinaSU @ master) already embeds KSU side susfs with
-its own extension/susfs.c, so it needs no patch. Official and xxKSU
-use midori's live patches; the SukiSU family carries its own
-integration upstream.
+FinaSU (LyraVoid/FinaSU @ master) and BakaSU (Baka-SU/BakaSU @ main)
+already embed KSU side susfs, so they need no patch. Official and xxKSU
+use midori's live patches; xxKSU is cloned from RexxSU/KernelSU at
+rebase after backslashxx/KernelSU was removed. The SukiSU family
+carries its own integration upstream.
