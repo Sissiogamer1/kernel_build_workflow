@@ -527,8 +527,10 @@ jobs:
         with:
           path: all-kernels
           merge-multiple: true
+          skip-decompress: true
 
       - name: Package combined zip
+        id: package
         env:
           KERNEL_NAME: Suzumi-GKI
           KERNEL_LOCAL_VERSION: ${{ needs.build-kernel.outputs.kernel_local_version }}
@@ -537,6 +539,13 @@ jobs:
 
           if [ -z "${KERNEL_LOCAL_VERSION:-}" ]; then
             echo "Kernel version was not provided by the build jobs" >&2
+            exit 1
+          fi
+
+          shopt -s nullglob
+          ZIPS=(all-kernels/*.zip)
+          if [ "${#ZIPS[@]}" -eq 0 ]; then
+            echo "No variant kernel zips were downloaded" >&2
             exit 1
           fi
 
@@ -549,12 +558,12 @@ jobs:
           )
 
           test -s "$GITHUB_WORKSPACE/$ZIP_NAME"
-          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
           echo "Combined release zip: $ZIP_NAME"
 
       - name: Upload combined artifact
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ github.workspace }}/${{ env.ZIP_NAME }}
+          path: ${{ github.workspace }}/${{ steps.package.outputs.zip_name }}
           archive: false
           if-no-files-found: error
