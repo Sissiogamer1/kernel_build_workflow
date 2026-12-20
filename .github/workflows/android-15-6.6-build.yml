@@ -170,7 +170,7 @@ jobs:
           echo "DEFCONFIG=${{ inputs.defconfig_name }}" >> $GITHUB_ENV
           echo "Defconfig set to: $DEFCONFIG"
           
-          echo "KERNEL_VERSION=${{ inputs.kernel_version }}" >> $GITHUB_ENV
+          echo "KERNEL_VERSION=6.6" >> $GITHUB_ENV
           echo "BUILD_WITH_BAZEL=${{ inputs.use_bazel }}" >> $GITHUB_ENV
           echo "BAZEL_TARGET=${{ inputs.bazel_dist }}" >> $GITHUB_ENV
           echo "BAZEL_ARGS=${{ inputs.bazel_args }}" >> $GITHUB_ENV
@@ -798,7 +798,7 @@ jobs:
           TIME="$(date '+%Y%m%d-%H%M%S')"
           echo "TIME=$TIME" >> "$GITHUB_ENV"
 
-          ZIP_NAME="Rodin-${{ inputs.kernel_version }}-${BUILD_LABEL}-${TIME}-AnyKernel3.zip"
+          ZIP_NAME="Rodin-${KERNEL_VERSION}-${BUILD_LABEL}-${TIME}-AnyKernel3.zip"
           mkdir -p "$ARTIFACT_DIR"
 
           (
@@ -807,13 +807,13 @@ jobs:
           )
 
           test -s "$ARTIFACT_DIR/$ZIP_NAME"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
           echo "AK3 artifact: $ARTIFACT_DIR/$ZIP_NAME"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: rodin-out-${{ inputs.kernelsu_variant }}_kernel-${{ env.CONFIG }}-${{ env.TIME }}
-          path: | 
-            ${{ github.workspace }}/artifacts/*.zip
+          path: ${{ github.workspace }}/artifacts/${{ env.ZIP_NAME }}
+          archive: false
           if-no-files-found: error
 

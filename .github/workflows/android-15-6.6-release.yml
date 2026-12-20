@@ -469,13 +469,14 @@ jobs:
           )
 
           test -s "$ARTIFACT_DIR/$ZIP_NAME"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
           echo "AK3 artifact: $ARTIFACT_DIR/$ZIP_NAME"
 
       - name: Upload variant artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: rodin-kernel-${{ matrix.variant }}
-          path: ${{ github.workspace }}/artifacts/*.zip
+          path: ${{ github.workspace }}/artifacts/${{ env.ZIP_NAME }}
+          archive: false
           if-no-files-found: error
 
   collect-artifacts:
@@ -484,13 +485,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download all variant artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: all-kernels
           merge-multiple: true
 
       - name: Upload combined artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rodin-kernels-a15-6.6-${{ github.run_number }}
           path: all-kernels/*.zip
