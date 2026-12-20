@@ -14,6 +14,8 @@ jobs:
   build-kernel:
     name: Build ${{ matrix.variant }}
     runs-on: ubuntu-24.04
+    outputs:
+      kernel_local_version: ${{ steps.kernel_data.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,8 +99,16 @@ jobs:
 
       - name: Prepare workspace
         run: |
-          BUILD_LABEL="$KSU_VARIANT"
-          if [ "$USE_SUSFS" = "true" ]; then
+          case "$KSU_VARIANT" in
+            None) VARIANT_NAME="No-Root" ;;
+            Official) VARIANT_NAME="KernelSU" ;;
+            Next) VARIANT_NAME="KernelSU-Next" ;;
+            "JingMatrix KernelSU") VARIANT_NAME="JingMatrix-KernelSU" ;;
+            *) VARIANT_NAME="$KSU_VARIANT" ;;
+          esac
+
+          BUILD_LABEL="$VARIANT_NAME"
+          if [ "$USE_SUSFS" = "true" ] && [ "$KSU_VARIANT" != "None" ]; then
             BUILD_LABEL="${BUILD_LABEL}-susfs"
           fi
           echo "BUILD_LABEL=$BUILD_LABEL" >> "$GITHUB_ENV"
@@ -186,6 +196,35 @@ jobs:
           cd "$CONFIG"
           # KERNEL_SOURCE may carry extra git options, so word splitting is intended.
           git clone $KERNEL_SOURCE common
+
+      - name: Read kernel version
+        id: kernel_data
+        run: |
+          set -euo pipefail
+
+          CONFIG_FILE="$CONFIG/common/arch/arm64/configs/$DEFCONFIG"
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "Defconfig not found: $CONFIG_FILE" >&2
+            exit 1
+          fi
+
+          LOCALVERSION="$(sed -n 's/^CONFIG_LOCALVERSION=//p' "$CONFIG_FILE" | tail -n 1 | tr -d "\"'\r")"
+          if [ -z "$LOCALVERSION" ]; then
+            echo "CONFIG_LOCALVERSION not found in $CONFIG_FILE" >&2
+            exit 1
+          fi
+
+          KERNEL_LOCAL_VERSION="${LOCALVERSION##*-gki-}"
+          if [ "$KERNEL_LOCAL_VERSION" = "$LOCALVERSION" ] || [ -z "$KERNEL_LOCAL_VERSION" ]; then
+            echo "Could not extract a version from CONFIG_LOCALVERSION=$LOCALVERSION" >&2
+            exit 1
+          fi
+
+          echo "KERNEL_NAME=Suzumi-GKI" >> "$GITHUB_ENV"
+          echo "KERNEL_LOCAL_VERSION=$KERNEL_LOCAL_VERSION" >> "$GITHUB_ENV"
+          echo "version=$KERNEL_LOCAL_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Kernel name: Suzumi-GKI"
+          echo "Kernel version: $KERNEL_LOCAL_VERSION"
 
       - name: Add build script
         run: mv build_kernel.sh "$CONFIG/common"
@@ -460,7 +499,7 @@ jobs:
           cp -v "$KERNEL_IMAGE" "$AK3_DIR/"
 
           TIME="$(date '+%Y%m%d-%H%M%S')"
-          ZIP_NAME="Rodin-${KERNEL_VERSION}-${BUILD_LABEL}-${TIME}-AnyKernel3.zip"
+          ZIP_NAME="${KERNEL_NAME}-${KERNEL_LOCAL_VERSION}-${BUILD_LABEL}-${TIME}-AnyKernel3.zip"
           mkdir -p "$ARTIFACT_DIR"
 
           (
@@ -490,9 +529,33 @@ jobs:
           path: all-kernels
           merge-multiple: true
 
+      - name: Package combined zip
+        env:
+          KERNEL_NAME: Suzumi-GKI
+          KERNEL_LOCAL_VERSION: ${{ needs.build-kernel.outputs.kernel_local_version }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${KERNEL_LOCAL_VERSION:-}" ]; then
+            echo "Kernel version was not provided by the build jobs" >&2
+            exit 1
+          fi
+
+          TIME="$(date '+%Y%m%d-%H%M%S')"
+          ZIP_NAME="${KERNEL_NAME}-${KERNEL_LOCAL_VERSION}-release-${TIME}.zip"
+
+          (
+            cd all-kernels
+            zip -r9 "$GITHUB_WORKSPACE/$ZIP_NAME" ./*.zip
+          )
+
+          test -s "$GITHUB_WORKSPACE/$ZIP_NAME"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+          echo "Combined release zip: $ZIP_NAME"
+
       - name: Upload combined artifact
         uses: actions/upload-artifact@v7
         with:
-          name: rodin-kernels-a15-6.6-${{ github.run_number }}
-          path: all-kernels/*.zip
+          path: ${{ github.workspace }}/${{ env.ZIP_NAME }}
+          archive: false
           if-no-files-found: error

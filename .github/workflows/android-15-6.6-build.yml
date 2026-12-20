@@ -163,7 +163,18 @@ jobs:
           echo "CONFIG set to: $CONFIG"
           mkdir -p "$CONFIG"
 
-          BUILD_LABEL="${{ format('{0}{1}{2}', inputs.kernelsu_variant, inputs.use_susfs && '-susfs' || '' , inputs.nomount_support && '-nomount' || '') }}"
+          case "${{ inputs.kernelsu_variant }}" in
+            None) VARIANT_NAME="No-Root" ;;
+            Official) VARIANT_NAME="KernelSU" ;;
+            Next) VARIANT_NAME="KernelSU-Next" ;;
+            "JingMatrix KernelSU") VARIANT_NAME="JingMatrix-KernelSU" ;;
+            *) VARIANT_NAME="${{ inputs.kernelsu_variant }}" ;;
+          esac
+
+          BUILD_LABEL="$VARIANT_NAME"
+          if [ "${{ inputs.use_susfs }}" = "true" ] && [ "${{ inputs.kernelsu_variant }}" != "None" ]; then
+            BUILD_LABEL="${BUILD_LABEL}-susfs"
+          fi
           echo "BUILD_LABEL=$BUILD_LABEL" >> $GITHUB_ENV
           echo "Build label set to: $BUILD_LABEL"
 
@@ -347,6 +358,33 @@ jobs:
         run: |
           cd "$CONFIG"
           git clone ${{  inputs.custom_kernel_source  }} common
+      - name: Read kernel version
+        id: kernel_data
+        run: |
+          set -euo pipefail
+
+          CONFIG_FILE="$CONFIG/common/arch/arm64/configs/$DEFCONFIG"
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "Defconfig not found: $CONFIG_FILE" >&2
+            exit 1
+          fi
+
+          LOCALVERSION="$(sed -n 's/^CONFIG_LOCALVERSION=//p' "$CONFIG_FILE" | tail -n 1 | tr -d "\"'\r")"
+          if [ -z "$LOCALVERSION" ]; then
+            echo "CONFIG_LOCALVERSION not found in $CONFIG_FILE" >&2
+            exit 1
+          fi
+
+          KERNEL_LOCAL_VERSION="${LOCALVERSION##*-gki-}"
+          if [ "$KERNEL_LOCAL_VERSION" = "$LOCALVERSION" ] || [ -z "$KERNEL_LOCAL_VERSION" ]; then
+            echo "Could not extract a version from CONFIG_LOCALVERSION=$LOCALVERSION" >&2
+            exit 1
+          fi
+
+          echo "KERNEL_NAME=Suzumi-GKI" >> "$GITHUB_ENV"
+          echo "KERNEL_LOCAL_VERSION=$KERNEL_LOCAL_VERSION" >> "$GITHUB_ENV"
+          echo "Kernel name: Suzumi-GKI"
+          echo "Kernel version: $KERNEL_LOCAL_VERSION"
       - name: Add build script
         run: |
           echo "Adding build script..."
@@ -798,7 +836,7 @@ jobs:
           TIME="$(date '+%Y%m%d-%H%M%S')"
           echo "TIME=$TIME" >> "$GITHUB_ENV"
 
-          ZIP_NAME="Rodin-${KERNEL_VERSION}-${BUILD_LABEL}-${TIME}-AnyKernel3.zip"
+          ZIP_NAME="${KERNEL_NAME}-${KERNEL_LOCAL_VERSION}-${BUILD_LABEL}-${TIME}-AnyKernel3.zip"
           mkdir -p "$ARTIFACT_DIR"
 
           (
