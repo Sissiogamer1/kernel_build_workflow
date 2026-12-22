@@ -671,6 +671,10 @@ jobs:
           sed -i '/^CONFIG_LTO_/d; /^# CONFIG_LTO_/d' ./common/arch/arm64/configs/$DEFCONFIG
           echo "CONFIG_LTO_CLANG_THIN=y" >> ./common/arch/arm64/configs/$DEFCONFIG
 
+          # Enable AutoFDO
+          sed -i '/^CONFIG_AUTOFDO_CLANG=/d; /^# CONFIG_AUTOFDO_CLANG is not set/d' ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_AUTOFDO_CLANG=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+
           if [[ "${{ inputs.kernelsu_variant }}" != "None" && "${{ inputs.use_susfs }}" == "true" ]]; then
             # Add SUSFS configuration settings
             echo "CONFIG_KSU_SUSFS=y" >> ./common/arch/arm64/configs/$DEFCONFIG
@@ -783,6 +787,12 @@ jobs:
             -e LTO_CLANG_THIN
 
           # ============================================================
+          # AutoFDO
+          # ============================================================
+
+          kconfig -e AUTOFDO_CLANG
+
+          # ============================================================
           # SUSFS
           # ============================================================
 
@@ -824,6 +834,9 @@ jobs:
             set -e
             set -x
             cd "$CONFIG/common"
+            export CLANG_AUTOFDO_PROFILE="$PWD/android/gki/aarch64/afdo/kernel.afdo"
+            echo "AutoFDO profile: $CLANG_AUTOFDO_PROFILE"
+            test -s "$CLANG_AUTOFDO_PROFILE"
             chmod +x ./build_kernel.sh
             ./build_kernel.sh "$DEFCONFIG" "$BUILD_LABEL" "${{ inputs.use_ccache }}"
             

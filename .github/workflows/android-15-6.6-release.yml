@@ -447,6 +447,12 @@ jobs:
             -e LTO_CLANG_THIN
 
           # ============================================================
+          # AutoFDO
+          # ============================================================
+
+          kconfig -e AUTOFDO_CLANG
+
+          # ============================================================
           # SUSFS
           # ============================================================
 
@@ -486,6 +492,9 @@ jobs:
             set -e
             set -x
             cd "$CONFIG/common"
+            export CLANG_AUTOFDO_PROFILE="$PWD/android/gki/aarch64/afdo/kernel.afdo"
+            echo "AutoFDO profile: $CLANG_AUTOFDO_PROFILE"
+            test -s "$CLANG_AUTOFDO_PROFILE"
             chmod +x ./build_kernel.sh
             ./build_kernel.sh "$DEFCONFIG" "$BUILD_LABEL" "true"
 
