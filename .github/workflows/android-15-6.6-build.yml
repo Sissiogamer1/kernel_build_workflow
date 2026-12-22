@@ -667,6 +667,10 @@ jobs:
           echo "CONFIG_TCP_CONG_WESTWOOD=n" >> ./common/arch/arm64/configs/$DEFCONFIG
           echo "CONFIG_TCP_CONG_HTCP=n" >> ./common/arch/arm64/configs/$DEFCONFIG
 
+          # Enable ThinLTO
+          sed -i '/^CONFIG_LTO_/d; /^# CONFIG_LTO_/d' ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_LTO_CLANG_THIN=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+
           if [[ "${{ inputs.kernelsu_variant }}" != "None" && "${{ inputs.use_susfs }}" == "true" ]]; then
             # Add SUSFS configuration settings
             echo "CONFIG_KSU_SUSFS=y" >> ./common/arch/arm64/configs/$DEFCONFIG
@@ -768,6 +772,15 @@ jobs:
             -d TCP_CONG_BIC \
             -d TCP_CONG_WESTWOOD \
             -d TCP_CONG_HTCP
+
+          # ============================================================
+          # ThinLTO
+          # ============================================================
+
+          kconfig \
+            -d LTO_NONE \
+            -d LTO_CLANG_FULL \
+            -e LTO_CLANG_THIN
 
           # ============================================================
           # SUSFS
