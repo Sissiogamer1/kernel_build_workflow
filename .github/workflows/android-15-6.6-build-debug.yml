@@ -1,0 +1,889 @@
+name: Build debug kernel for Rodin - A15 6.6
+run-name: "Build debug kernel for Rodin - A15 6.6 - KSU: ${{ inputs.kernelsu_variant }} | SUSFS: ${{ inputs.use_susfs }}"
+
+permissions:
+  contents: write  # Allow writing to repository contents (for pushing tags)
+  actions: write   # Allows triggering actions
+
+on:
+  workflow_dispatch:
+    inputs:
+      custom_kernel_source:
+        description: "Git source of the kernel to compile. Can append git command line options to here"
+        required: false
+        type: string
+        default: 'https://github.com/Sissiogamer1/rodin-gki-aosp.git --depth 1'
+      defconfig_name:
+        description: "Specify defconfig name to use to compile kernel source. Must exist in ./arch/arm64/configs"
+        required: true
+        type: string
+        default: suzumi_defconfig
+      debug_fragment:
+        description: "Debug config fragment to merge on top of the defconfig. Must exist in ./arch/arm64/configs"
+        required: true
+        type: string
+        default: suzumi_debug.fragment
+      kernelsu_variant:
+        description: "Kernel SU Variant"
+        required: true
+        type: choice
+        options:
+          - None
+          - Official
+          - Next
+          - KowSU
+          - BakaSU
+          - SukiSU-Nova
+          - xxKSU
+          - MKSU
+          - JingMatrix KernelSU
+          - FinaSU
+          - MamboSU
+        default: KowSU
+      kernelsu_branch:
+        description: "KSU Branch"
+        required: true
+        type: choice
+        options:
+          - Stable
+          - Dev
+        default: Dev
+      kernelsu_custom_commit_hash:
+        description: "KSU commit hash to apply to kernel. Use latest if you want to get latest commit"
+        required: false
+        type: string
+        default: latest
+      use_susfs:
+        description: "Enable SUSFS4KSU"
+        required: true
+        type: boolean
+        default: true
+      custom_susfs_commit_hash:
+        description: "Susfs4ksu custom commit hash. Use latest to get latest commit"
+        required: false
+        type: string
+        default: latest
+
+      BBG:
+        description: "Enable kernel-level blocking of unauthorized writes to critical partitions/device nodes (LSM)？"
+        required: true
+        type: boolean
+        default: false
+      BBG_config:
+        description: "Specify value to be used in CONFIG_LSM for BBG. Leave blank if you want to use generic value (may be incompatible with some kernel source)"
+        required: false
+        type: string
+        default: ""
+      bypass_charge_evonix:
+        description: "Apply EVONIX's bypass charging patches"
+        required: false
+        type: boolean
+        default: false
+      zwc_patch:
+        description: "Apply fix ZWC patch to avoid path leaking. If the kernel source already fixed the issue, you don't need it"
+        required: false
+        type: boolean
+        default: false
+      use_zram:
+        description: 'Add ZRAM'
+        required: true
+        type: boolean
+        default: false
+      legacy_config_edit:
+        description: "Use append (>>) instead of config script. Only enable if the config script is not available. May cause bad overrides & conflicts"
+        required: true
+        type: boolean
+        default: false
+      use_ccache:
+        description: "Use CCache/Bazel cache to cache the compilation result. This helps speed up later compile session, but requires a supported build script"
+        required: false
+        type: boolean
+        default: true
+      max_build_space:
+        description: 'Maximize build space (should free around 30gb). Recommended if you need to use swap file'
+        required: true
+        type: boolean
+        default: true
+      use_swap:
+        description: 'Use swap file to extend available ram'
+        required: true
+        type: boolean
+        default: true
+      clang_custom_link:
+        description: "Clang link you want to use to compile the kernel"
+        required: true
+        type: string
+        default: https://github.com/ZyCromerZ/Clang/releases/download/23.0.0git-20260129-release/Clang-23.0.0git-20260129.tar.gz
+      use_bazel:
+        description: "Use Bazel to build the kernel"
+        required: true
+        type: boolean
+        default: false
+      bazel_dist:
+        description: "Bazel dist target. Skip if you don't use bazel"
+        required: false
+        type: string
+        default: "//common:kernel_aarch64_dist"
+      bazel_args:
+        description: "Bazel custom args. Can skip"
+        required: false
+        type: string
+        default: ""
+jobs:
+  build-kernel-kernelsu-susfs:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Maximize Build Space
+        if: ${{ inputs.max_build_space }}
+        uses: AdityaGarg8/remove-unwanted-software@v5.1
+        with:
+          remove-dotnet: 'true'          # Frees ~2 GB
+          remove-android: 'true'         # Frees ~9 GB
+          remove-haskell: 'true'         # Frees ~5.2 GB
+          remove-codeql: 'true'          # Frees ~5.4 GB
+          remove-docker-images: 'true'   # Frees ~3.2 GB
+          remove-large-packages: 'true'  # Frees ~3.1 GB
+          remove-swapfile: 'true'        # Frees ~4 GB
+          remove-cached-tools: 'false'   # Avoid unless confirmed safe
+          verbose: 'true'                # Enable detailed logging
+
+      - name: Setup Swap Space
+        if: ${{ inputs.use_swap }}
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 25
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Set the CONFIG environment variable
+        run: |
+
+          # Set CONFIG dynamically based on inputs values
+          CONFIG="android15-6.6"
+
+          # Set CONFIG as an environment variable for future steps
+          echo "CONFIG=$CONFIG" >> $GITHUB_ENV
+
+          echo "CONFIG set to: $CONFIG"
+          mkdir -p "$CONFIG"
+
+          case "${{ inputs.kernelsu_variant }}" in
+            None) VARIANT_NAME="No-Root" ;;
+            Official) VARIANT_NAME="KernelSU" ;;
+            Next) VARIANT_NAME="KernelSU-Next" ;;
+            "JingMatrix KernelSU") VARIANT_NAME="JingMatrix-KernelSU" ;;
+            *) VARIANT_NAME="${{ inputs.kernelsu_variant }}" ;;
+          esac
+
+          BUILD_LABEL="$VARIANT_NAME"
+          if [ "${{ inputs.use_susfs }}" = "true" ] && [ "${{ inputs.kernelsu_variant }}" != "None" ]; then
+            BUILD_LABEL="${BUILD_LABEL}-susfs"
+          fi
+          BUILD_LABEL="Debug-${BUILD_LABEL}"
+          echo "BUILD_LABEL=$BUILD_LABEL" >> $GITHUB_ENV
+          echo "Build label set to: $BUILD_LABEL"
+
+          echo "DEFCONFIG=${{ inputs.defconfig_name }}" >> $GITHUB_ENV
+          echo "Defconfig set to: $DEFCONFIG"
+
+          echo "DEBUG_FRAGMENT=${{ inputs.debug_fragment }}" >> $GITHUB_ENV
+          echo "Debug fragment set to: ${{ inputs.debug_fragment }}"
+
+          echo "KERNEL_VERSION=6.6" >> $GITHUB_ENV
+          echo "BUILD_WITH_BAZEL=${{ inputs.use_bazel }}" >> $GITHUB_ENV
+          echo "BAZEL_TARGET=${{ inputs.bazel_dist }}" >> $GITHUB_ENV
+          echo "BAZEL_ARGS=${{ inputs.bazel_args }}" >> $GITHUB_ENV
+          echo "ARTIFACT_DIR=$GITHUB_WORKSPACE/artifacts" >> $GITHUB_ENV
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+      - name: Install ccache
+        if: ${{ inputs.use_ccache && !inputs.use_bazel }}
+        run: sudo apt update && sudo apt upgrade -y && sudo apt install -y ccache python3 git curl
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison cpio flex lz4 openssl pahole \
+            libelf-dev libssl-dev rsync zstd
+          pahole --version
+
+      - name: Configure CCache
+        if: ${{ inputs.use_ccache && !inputs.use_bazel }}
+        run: |
+          export CCACHE_DIR="$HOME/.ccache"
+          mkdir -p "$CCACHE_DIR"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> $GITHUB_ENV
+          ccache --version
+          ccache --max-size=2G
+          ccache --set-config=compression=true
+
+      # Step 2: Download toolchain if cache was not found
+      - name: Download the toolchain.
+        run: |
+          AOSP_MIRROR=https://android.googlesource.com
+          BRANCH=main-kernel-build-2024
+          git clone $AOSP_MIRROR/kernel/prebuilts/build-tools -b $BRANCH --depth 1 kernel-build-tools
+          git clone $AOSP_MIRROR/platform/system/tools/mkbootimg -b $BRANCH --depth 1 mkbootimg
+
+      - name: Set environment variables
+        run: |
+          echo "AVBTOOL=$GITHUB_WORKSPACE/kernel-build-tools/linux-x86/bin/avbtool" >> $GITHUB_ENV
+          echo "MKBOOTIMG=$GITHUB_WORKSPACE/mkbootimg/mkbootimg.py" >> $GITHUB_ENV
+          echo "UNPACK_BOOTIMG=$GITHUB_WORKSPACE/mkbootimg/unpack_bootimg.py" >> $GITHUB_ENV
+          mkdir -p "$GITHUB_WORKSPACE/AnyKernel3"
+          echo "ANYKERNEL3=$GITHUB_WORKSPACE/AnyKernel3" >> $GITHUB_ENV
+          KERNEL_ROOT="$GITHUB_WORKSPACE/$CONFIG"
+          echo "KERNEL_ROOT=$KERNEL_ROOT" >> $GITHUB_ENV
+      - name: Generate Toolchain Key
+        if: ${{ inputs.clang_custom_link != '' }}
+        run: echo "${{ inputs.clang_custom_link }}" > clang_url.txt
+      - name: Cache AOSP Clang
+        if: ${{ !inputs.use_bazel }}
+        id: cache-clang
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/android15-6.6/toolchains/clang  # The directory where you install clang
+          key: clang-${{ hashFiles('clang_url.txt') }}
+      - name: Download AOSP Clang
+        if: ${{ inputs.clang_custom_link != '' && steps.cache-clang.outputs.cache-hit != 'true' }}
+        run: |
+          # Create a directory for Clang
+          mkdir -p $CONFIG/toolchains/clang
+
+          # Download the tarball from the AOSP source
+          # Using -L to follow redirects and -o to specify the output filename
+          curl -L ${{ inputs.clang_custom_link }} -o clang.tar.gz
+
+          # Extract the archive into the folder
+          tar -xzf clang.tar.gz -C $CONFIG/toolchains/clang
+
+          # Clean up the tarball to save disk space
+          rm clang.tar.gz
+      - name: Install AOSP Clang
+        if: ${{ inputs.clang_custom_link != '' }}
+        run: echo "$CONFIG/toolchains/clang/bin" >> $GITHUB_PATH
+
+      - name: Verify Clang Installation
+        if: ${{ inputs.clang_custom_link != '' }}
+        run: |
+          clang --version
+
+      - name: Install repositories & dependencies
+        run: |
+          # Install dependencies
+          mkdir -p ./git-repo
+          curl https://storage.googleapis.com/git-repo-downloads/repo > ./git-repo/repo
+          chmod a+rx ./git-repo/repo
+          echo "REPO=$GITHUB_WORKSPACE/./git-repo/repo" >> $GITHUB_ENV
+
+      - name: Prepare Kleaf workspace
+        if: ${{ inputs.use_bazel }}
+        run: |
+          set -euo pipefail
+          cd "$CONFIG"
+
+          MANIFEST_BRANCH="common-android15-6.6"
+
+          echo "Using kernel manifest branch: $MANIFEST_BRANCH"
+          "$REPO" init \
+            -u https://android.googlesource.com/kernel/manifest \
+            -b "$MANIFEST_BRANCH" \
+            --depth=1
+          "$REPO" sync -c --no-tags --no-clone-bundle -j"$(nproc)"
+
+          # common/ will be replaced by the selected custom kernel source below.
+          rm -rf common
+
+      - name: Clone AnyKernel3 & Kernel patches
+        run: |
+          echo "Cloning AnyKernel3 and other dependencies..."
+
+          ANYKERNEL_BRANCH="gki-2.0"
+          SUSFS_BRANCH="gki-android15-6.6"
+
+          # Debug print the branches
+          echo "Using branch for SUSFS: $SUSFS_BRANCH"
+
+          # Clone repositories using the branch names
+          git clone https://github.com/WildPlusKernel/AnyKernel3.git -b "$ANYKERNEL_BRANCH"
+          git clone -b "$SUSFS_BRANCH" --single-branch https://gitlab.com/simonpunk/susfs4ksu.git
+          if [ "${{ inputs.custom_susfs_commit_hash }}" != "latest" ]; then
+            cd susfs4ksu
+            git checkout ${{ inputs.custom_susfs_commit_hash }}
+            cd ..
+          fi
+
+          git clone https://github.com/WildKernels/kernel_patches.git
+          KERNEL_PATCHES=$GITHUB_WORKSPACE/kernel_patches
+          echo "KERNEL_PATCHES=$KERNEL_PATCHES" >> $GITHUB_ENV
+          # Sukisu的补丁仓库
+          git clone https://github.com/SukiSU-Nova/SukiSU_patch.git
+
+
+      - name: Set CONFIG variable
+        run: |
+          # Set CONFIG dynamically based on inputs values
+          CONFIG="android15-6.6"
+
+          # Set CONFIG as an environment variable fogle the tab key moving focus. Alterr future steps
+          echo "CONFIG=$CONFIG" >> $GITHUB_ENV
+
+          echo "CONFIG set to: $CONFIG"
+
+      - name: Generate Kernel Source Key
+        if: ${{ inputs.use_ccache }}
+        run: echo "${{ github.event.inputs.custom_kernel_source }}" > kernel_url.txt
+      - name: Cache CCache
+        if: ${{ inputs.use_ccache && !inputs.use_bazel }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: kernel-ccache-${{ hashFiles('kernel_url.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            kernel-ccache-${{ hashFiles('kernel_url.txt') }}
+      - name: Clone rodin source
+        if: ${{ inputs.custom_kernel_source == 'rodin' }}
+        run: |
+          cd "$CONFIG"
+          git clone --depth 1 https://x-access-token:${{ secrets.ACCESS_TOKEN }}@github.com/tmnasd/smol-rodin-kernel-021.git common
+        #run: |
+        #  cd "$CONFIG"
+        #  git clone https://github.com/71chjzkc/capybara-aosp-gki.git -b 6.6.89-capybara-gki-0.1 --depth 1
+        #  mv capybara-aosp-gki common
+        #  ls -a
+
+      - name: Cache Bazel/Kleaf build cache
+        if: ${{ inputs.use_bazel && inputs.use_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kleaf-bazel
+          key: kleaf-${{ runner.os }}-android15-6.6-${{ hashFiles('kernel_url.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            kleaf-${{ runner.os }}-android15-6.6-${{ hashFiles('kernel_url.txt') }}-
+
+      - name: Clone custom source
+        if: ${{ inputs.custom_kernel_source != 'rodin' }}
+        run: |
+          cd "$CONFIG"
+          git clone ${{  inputs.custom_kernel_source  }} common
+      - name: Read kernel version
+        id: kernel_data
+        run: |
+          set -euo pipefail
+
+          CONFIG_FILE="$CONFIG/common/arch/arm64/configs/$DEFCONFIG"
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "Defconfig not found: $CONFIG_FILE" >&2
+            exit 1
+          fi
+
+          LOCALVERSION="$(sed -n 's/^CONFIG_LOCALVERSION=//p' "$CONFIG_FILE" | tail -n 1 | tr -d "\"'\r")"
+          if [ -z "$LOCALVERSION" ]; then
+            echo "CONFIG_LOCALVERSION not found in $CONFIG_FILE" >&2
+            exit 1
+          fi
+
+          KERNEL_LOCAL_VERSION="${LOCALVERSION##*-gki-}"
+          if [ "$KERNEL_LOCAL_VERSION" = "$LOCALVERSION" ] || [ -z "$KERNEL_LOCAL_VERSION" ]; then
+            echo "Could not extract a version from CONFIG_LOCALVERSION=$LOCALVERSION" >&2
+            exit 1
+          fi
+
+          echo "KERNEL_NAME=Suzumi-GKI" >> "$GITHUB_ENV"
+          echo "KERNEL_LOCAL_VERSION=$KERNEL_LOCAL_VERSION" >> "$GITHUB_ENV"
+          echo "Kernel name: Suzumi-GKI"
+          echo "Kernel version: $KERNEL_LOCAL_VERSION"
+      - name: Add build script
+        run: |
+          echo "Adding build script..."
+          mv build_kernel.sh $CONFIG/common
+      - name: Prepare Bazel disk cache key
+        if: ${{ inputs.use_bazel && inputs.use_ccache }}
+        run: |
+          set -euo pipefail
+          SOURCE_REV="$(git -C "$CONFIG/common" rev-parse HEAD)"
+          printf '%s\n' \
+            "$SOURCE_REV" \
+            "android15" \
+            "6.6" \
+            "${{ inputs.bazel_dist }}" > bazel_cache_key.txt
+          echo "BAZEL_DISK_CACHE_DIR=$HOME/.cache/kleaf-bazel" >> "$GITHUB_ENV"
+
+      - name: Determine the branch of KernelSU
+        if: ${{ inputs.kernelsu_variant != 'None' }}
+        run: |
+          branch_input="${{ inputs.kernelsu_branch }}"
+          variant_input="${{ inputs.kernelsu_variant }}"
+
+          case "$branch_input" in
+            "Stable")
+              case "$variant_input" in
+                "Official" | "BakaSU")   echo "BRANCH=-s main" >> $GITHUB_ENV ;;
+                "Next")                  echo "BRANCH=-s dev-susfs" >> $GITHUB_ENV ;;
+                "SukiSU-Nova") echo "BRANCH=-s builtin" >> $GITHUB_ENV ;;
+                "KowSU")                 echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                "xxKSU")                 echo "BRANCH=-s rebase" >> $GITHUB_ENV ;;
+                "MKSU")                  echo "BRANCH=-s main" >> $GITHUB_ENV ;;
+                "JingMatrix KernelSU")   echo "BRANCH=-s dev" >> $GITHUB_ENV ;;
+                "FinaSU")                echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                "MamboSU")               echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                *)
+                  echo "Invalid choice '$variant_input'" >&2
+                  exit 1
+                  ;;
+              esac
+              ;;
+            "Dev")
+              case "$variant_input" in
+                "SukiSU-Nova")        echo "BRANCH=-s builtin" >> $GITHUB_ENV ;;
+                "Next")                           echo "BRANCH=-s dev-susfs" >> $GITHUB_ENV  ;;
+                "Official" | "BakaSU")            echo "BRANCH=-s main" >> $GITHUB_ENV ;;
+                "KowSU")                          echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                "xxKSU")                          echo "BRANCH=-s rebase" >> $GITHUB_ENV ;;
+                "MKSU")                           echo "BRANCH=-s main" >> $GITHUB_ENV ;;
+                "JingMatrix KernelSU")            echo "BRANCH=-s dev" >> $GITHUB_ENV ;;
+                "FinaSU")                         echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                "MamboSU")                        echo "BRANCH=-s master" >> $GITHUB_ENV ;;
+                *)
+                  echo "Invalid choice '$variant_input'" >&2
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "Invalid choice! Aborting" >&2
+              exit 1
+              ;;
+          esac
+          if [ "${{ inputs.kernelsu_custom_commit_hash }}" != "latest" ]; then
+            echo "BRANCH=-s ${{ inputs.kernelsu_custom_commit_hash }}" >> $GITHUB_ENV
+          fi
+
+      - name: Add KernelSU
+        if: ${{ inputs.kernelsu_variant != 'None' }}
+        run: |
+          echo "Changing to config dir: $CONFIG..."
+          cd "$CONFIG"
+
+          # Some forks ship a setup.sh that clones upstream KernelSU instead of
+          # themselves. Clone the fork first so the script reuses that checkout.
+          add_fork_kernelsu() {
+            local repo="$1"
+            local ref="${BRANCH#-s }"
+            git clone "https://github.com/$repo.git" KernelSU
+            curl -LSs "https://raw.githubusercontent.com/$repo/$ref/kernel/setup.sh" | bash -s "$ref"
+          }
+
+          case "${{ inputs.kernelsu_variant }}" in
+            "Official")
+              echo "Adding KernelSU Official..."
+              curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash $BRANCH
+              cd KernelSU
+              patch -p1 < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/official~2.patch")
+              patch -p1 < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/official~1.patch")
+              ;;
+            "Next")
+              echo "Adding KernelSU Next..."
+              curl -LSs "https://raw.githubusercontent.com/pershoot/KernelSU-Next/refs/heads/dev-susfs/kernel/setup.sh" | bash $BRANCH
+              cd KernelSU-Next
+              ;;
+            "SukiSU-Nova")
+              echo "Adding ${{ inputs.kernelsu_variant }}..."
+              curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash $BRANCH
+              ;;
+            "BakaSU" | "ReSukiSU")
+              echo "Adding BakaSU..."
+              curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash $BRANCH
+              ;;
+            "KowSU")
+              echo "Adding KowSU..."
+              curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/master/kernel/setup.sh" | bash $BRANCH
+              patch -p1 -d KernelSU < "$GITHUB_WORKSPACE/.github/patches/ksu/kowsu.patch"
+              ;;
+            "xxKSU")
+              echo "Adding xxKSU..."
+              curl -LSs "https://raw.githubusercontent.com/RexxSU/KernelSU/refs/heads/rebase/kernel/setup.sh" | bash $BRANCH
+              patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/xx~1.patch")
+              ;;
+            "MKSU")
+              echo "Adding MKSU..."
+              add_fork_kernelsu "5ec1cff/KernelSU"
+              ;;
+            "JingMatrix KernelSU")
+              echo "Adding JingMatrix KernelSU..."
+              add_fork_kernelsu "JingMatrix/KernelSU"
+              ;;
+            "FinaSU")
+              echo "Adding FinaSU..."
+              add_fork_kernelsu "LyraVoid/FinaSU"
+              ;;
+            "MamboSU")
+              echo "Adding MamboSU..."
+              add_fork_kernelsu "RapliVx/KernelSU"
+              ;;
+            *)
+              echo "Invalid KernelSU variant selected!" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Add Baseband-guard support
+        if: ${{ inputs.BBG }}
+        run: |
+          cd "$CONFIG/common"
+          HAS_BBG=false
+
+          if [ -d "Baseband-guard" ]; then
+            echo "Existing Baseband-Guard detected. Updating to latest..."
+            chmod +x ./Baseband-guard/setup.sh
+            ./Baseband-guard/setup.sh --cleanup
+            HAS_BBG=true
+          fi
+
+          echo "Setting up Baseband-Guard"
+          wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
+
+          echo "Setup completed. CONFIG_LSM edit may still be required"
+
+
+      - name: Enable susfs4ksu in ksu
+        if: ${{ inputs.use_susfs && inputs.kernelsu_variant != 'None' }}
+        run: |
+          echo "Change working directory to: $CONFIG..."
+          cd "$CONFIG"
+
+          echo "Enabling SUSFS in KSU..."
+
+          # Copy SUSFS patches
+
+          case "${{ inputs.kernelsu_variant }}" in
+            "Official")
+              echo "Applying SUSFS patches for Official KernelSU..."
+              cd ./KernelSU
+              patch -p1 < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/official.patch")
+              ;;
+            "Next")
+              echo "No need to enable SusFS for KernelSU-Next (already embedded)"
+              cd ./KernelSU-Next
+              ;;
+            "SukiSU-Nova")
+              echo "No need to enable SusFS for ${{ inputs.kernelsu_variant }} (already embedded)"
+              cd ./KernelSU
+              ;;
+            "BakaSU" | "ReSukiSU")
+              echo "No need to enable SusFS for BakaSU (already embedded)"
+              cd ./KernelSU
+              ;;
+            "KowSU")
+              echo "Adding susfs4ksu support for KowSU"
+              cd KernelSU
+              patch -p1 < "$GITHUB_WORKSPACE/.github/patches/ksu/kowsu-susfs.patch"
+              ;;
+            "xxKSU")
+              echo "Adding susfs4ksu support for xxKSU"
+              patch -p1 -d KernelSU < <(curl -sSfL "https://github.com/midori01/KernelSU/commit/xx.patch")
+              ;;
+            "MKSU")
+              echo "Applying the checked-in KSU side susfs patch for MKSU"
+              patch -p1 -d KernelSU < "$GITHUB_WORKSPACE/.github/patches/ksu/mksu.patch"
+              ;;
+            "JingMatrix KernelSU")
+              echo "Applying the checked-in KSU side susfs patch for JingMatrix KernelSU"
+              patch -p1 -d KernelSU < "$GITHUB_WORKSPACE/.github/patches/ksu/jingmatrix.patch"
+              ;;
+            "MamboSU")
+              echo "Applying the checked-in KSU side susfs patch for MamboSU"
+              patch -p1 -d KernelSU < "$GITHUB_WORKSPACE/.github/patches/ksu/mambosu.patch"
+              ;;
+            "FinaSU")
+              echo "No need to enable SusFS for FinaSU (FinaSU already embeds KSU side susfs)"
+              cd ./KernelSU
+              ;;
+            *)
+              echo "Invalid KernelSU variant selected!" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Apply susfs4ksu patches
+        if: ${{ inputs.use_susfs && inputs.kernelsu_variant != 'None' }}
+        run: |
+          cd "$CONFIG"
+          echo "Applying SusFS4KSU - Official patch"
+          cp ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch ./common/
+          cp ../susfs4ksu/kernel_patches/fs/* ./common/fs/
+          cp ../susfs4ksu/kernel_patches/include/linux/* ./common/include/linux/
+          cd common
+          if [[ "${{ inputs.kernelsu_variant }}" == "KowSU" || "${{ inputs.kernelsu_variant }}" == "xxKSU" || "${{ inputs.kernelsu_variant }}" == "Official" || "${{ inputs.kernelsu_variant }}" == "MKSU" || "${{ inputs.kernelsu_variant }}" == "JingMatrix KernelSU" || "${{ inputs.kernelsu_variant }}" == "FinaSU" || "${{ inputs.kernelsu_variant }}" == "MamboSU" ]]; then
+            echo "This KSU variant requires de-inlined patch."
+            echo "Generating de-inlined patch..."
+            cd ../..
+            git clone https://github.com/midori01/gki_ksu_workflow.git
+            cd "$CONFIG/common"
+            bash "../../gki_ksu_workflow/.github/scripts/susfs_deinlined.sh" "./50_add_susfs_in_gki-android15-6.6.patch"
+            patch -p1 --fuzz=3 < deinlined.patch
+          else
+            echo "No de-inlined patch is needed for this KSU variant"
+            patch -p1 --fuzz=3 < 50_add_susfs_in_gki-android15-6.6.patch
+          fi
+
+      - name: Apply EVONIX's bypass charging patches
+        if: ${{ inputs.bypass_charge_evonix }}
+        run: |
+          patch -p1 --fuzz=3 < <(curl -sSfL "https://github.com/tmnasd/Xiaomi_Rodin_Kernel_Enhance/commit/7154f9d04c3d47d20c70b9228b172b75c1db65e8.patch")
+          patch -p1 --fuzz=3 < <(curl -sSfL "https://github.com/tmnasd/Xiaomi_Rodin_Kernel_Enhance/commit/d0af17938287f146412cda59c9bb634493b3837b.patch")
+          patch -p1 --fuzz=3 < <(curl -sSfL "https://github.com/tmnasd/Xiaomi_Rodin_Kernel_Enhance/commit/ce47702884a128bd4d1643436bfe613259e68f23.patch")
+      - name: Zero-width character fix
+        if: ${{ inputs.zwc_patch }}
+        run: |
+          cp ./kernel_patches/common/unicode_bypass_fix_6.1+.patch ./$CONFIG/common/
+          cd "$CONFIG/common"
+          patch -p1 < unicode_bypass_fix_6.1+.patch
+
+      - name: Add SUSFS & KSU into defconfig - Legacy Build.sh
+        if: ${{ inputs.legacy_config_edit }}
+        run: |
+          echo "更改为配置目录: $CONFIG..."
+          cd "$CONFIG"
+          echo "Adding configuration settings to defconfig..."
+
+          # Add KSU configuration settings
+          if [ "${{ inputs.kernelsu_variant }}" != "None" ]; then
+            echo "CONFIG_KSU=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          fi
+
+          if [ "${{ inputs.kernelsu_variant }}" == "Next" ]; then
+            echo "CONFIG_KSU_KPROBES_HOOK=n" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_SU=n" >> ./common/arch/arm64/configs/$DEFCONFIG
+          elif [ "${{ inputs.kernelsu_variant }}" == "SukiSU-Nova" ] || [ "${{ inputs.kernelsu_variant }}" == "MKSU" ]; then
+            #echo "CONFIG_KPM=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_SU=n" >> ./common/arch/arm64/configs/$DEFCONFIG
+          fi
+          # Add additional tmpfs config setting
+          echo "CONFIG_TMPFS_XATTR=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_TMPFS_POSIX_ACL=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+
+          # Add additional config setting
+          echo "CONFIG_IP_NF_TARGET_TTL=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_IP6_NF_TARGET_HL=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_IP6_NF_MATCH_HL=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+
+          # Add BBR Config
+          echo "CONFIG_TCP_CONG_ADVANCED=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_TCP_CONG_BBR=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_NET_SCH_FQ=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_TCP_CONG_BIC=n" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_TCP_CONG_WESTWOOD=n" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_TCP_CONG_HTCP=n" >> ./common/arch/arm64/configs/$DEFCONFIG
+
+          # Enable ThinLTO
+          sed -i '/^CONFIG_LTO_/d; /^# CONFIG_LTO_/d' ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_LTO_CLANG_THIN=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+
+          # Enable AutoFDO
+          sed -i '/^CONFIG_AUTOFDO_CLANG=/d; /^# CONFIG_AUTOFDO_CLANG is not set/d' ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_AUTOFDO_CLANG=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+
+          if [[ "${{ inputs.kernelsu_variant }}" != "None" && "${{ inputs.use_susfs }}" == "true" ]]; then
+            # Add SUSFS configuration settings
+            echo "CONFIG_KSU_SUSFS=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_MAP=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          fi
+          if [ "${{ inputs.BBG }}" == "true" ]; then
+            echo "CONFIG_BBG=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+            if [ -z "${{ inputs.BBG_config }}" ]; then
+              if ! grep "CONFIG_LSM=" ./common/arch/arm64/configs/$DEFCONFIG; then
+                echo "CONFIG_LSM=\"landlock,lockdown,yama,loadpin,safesetid,selinux,smack,tomoyo,apparmor,bpf,baseband_guard\"" >> ./common/arch/arm64/configs/$DEFCONFIG
+                grep "CONFIG_LSM=" ./common/arch/arm64/configs/$DEFCONFIG
+              elif ! grep -qE 'CONFIG_LSM=.*\bbaseband_guard\b' ./common/arch/arm64/configs/$DEFCONFIG; then
+                sed -i '/^CONFIG_LSM=/s/"$/,baseband_guard"/' ./common/arch/arm64/configs/$DEFCONFIG
+              fi
+            else
+              sed -i '/^CONFIG_LSM=/d' ./common/arch/arm64/configs/$DEFCONFIG
+              echo "${{ inputs.BBG_config }}" >> ./common/arch/arm64/configs/$DEFCONFIG
+            fi
+
+          fi
+
+          # Remove check_defconfig
+          sed -i 's/check_defconfig//' ./common/build.config.gki
+
+      - name: Add SUSFS & KSU into defconfig - Bazel
+        if: ${{ !inputs.legacy_config_edit }}
+        run: |
+          echo "Current Working Dir: $CONFIG..."
+          cd "$CONFIG"
+          echo "Adding configuration settings to defconfig..."
+
+          CONFIG_FILE="./common/arch/arm64/configs/$DEFCONFIG"
+          CONFIG_TOOL="./common/scripts/config"
+
+          # Helper for editing kernel config safely.
+          # Use bash explicitly so this does not depend on executable bit.
+          kconfig() {
+            bash "$CONFIG_TOOL" --file "$CONFIG_FILE" "$@"
+          }
+
+          # ============================================================
+          # KernelSU
+          # ============================================================
+          if [ "${{ inputs.kernelsu_variant }}" != "None" ]; then
+            kconfig -e KSU
+          fi
+
+          case "${{ inputs.kernelsu_variant }}" in
+            "Next")
+              kconfig \
+                -d KSU_KPROBES_HOOK \
+                -d KSU_SUSFS_SUS_SU
+              ;;
+
+            "SukiSU-Nova")
+              kconfig \
+                -d KSU_SUSFS_SUS_SU
+              ;;
+
+            "MKSU")
+              kconfig \
+                -d KSU_SUSFS_SUS_SU
+              ;;
+          esac
+
+          # ============================================================
+          # TMPFS
+          # ============================================================
+
+          kconfig \
+            -e TMPFS_XATTR \
+            -e TMPFS_POSIX_ACL
+
+          # ============================================================
+          # Netfilter
+          # ============================================================
+
+          kconfig \
+            -e IP_NF_TARGET_TTL \
+            -e IP6_NF_TARGET_HL \
+            -e IP6_NF_MATCH_HL
+
+          # ============================================================
+          # BBR
+          # ============================================================
+
+          kconfig \
+            -e TCP_CONG_ADVANCED \
+            -e TCP_CONG_BBR \
+            -e NET_SCH_FQ \
+            -d TCP_CONG_BIC \
+            -d TCP_CONG_WESTWOOD \
+            -d TCP_CONG_HTCP
+
+          # ============================================================
+          # ThinLTO
+          # ============================================================
+
+          kconfig \
+            -d LTO_NONE \
+            -d LTO_CLANG_FULL \
+            -e LTO_CLANG_THIN
+
+          # ============================================================
+          # AutoFDO
+          # ============================================================
+
+          kconfig -e AUTOFDO_CLANG
+
+          # ============================================================
+          # SUSFS
+          # ============================================================
+
+          if [[ "${{ inputs.kernelsu_variant }}" != "None" && "${{ inputs.use_susfs }}" == "true" ]]; then
+            kconfig \
+              -e KSU_SUSFS \
+              -e KSU_SUSFS_SUS_MAP \
+              -e KSU_SUSFS_SUS_PATH \
+              -e KSU_SUSFS_SUS_MOUNT \
+              -e KSU_SUSFS_SUS_KSTAT \
+              -e KSU_SUSFS_SPOOF_UNAME \
+              -e KSU_SUSFS_ENABLE_LOG \
+              -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+              -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+              -e KSU_SUSFS_OPEN_REDIRECT
+          fi
+          if [ "${{ inputs.BBG }}" == "true" ]; then
+            kconfig -e BBG
+            if [ -z "${{ inputs.BBG_config }}" ]; then
+              if ! grep "CONFIG_LSM=" ./common/arch/arm64/configs/$DEFCONFIG; then
+                echo "CONFIG_LSM=\"landlock,lockdown,yama,loadpin,safesetid,selinux,smack,tomoyo,apparmor,bpf,baseband_guard\"" >> ./common/arch/arm64/configs/$DEFCONFIG
+                grep "CONFIG_LSM=" ./common/arch/arm64/configs/$DEFCONFIG
+              elif ! grep -qE 'CONFIG_LSM=.*\bbaseband_guard\b' ./common/arch/arm64/configs/$DEFCONFIG; then
+                sed -i '/^CONFIG_LSM=/s/"$/,baseband_guard"/' ./common/arch/arm64/configs/$DEFCONFIG
+              fi
+            else
+              sed -i '/^CONFIG_LSM=/d' ./common/arch/arm64/configs/$DEFCONFIG
+              echo "${{ inputs.BBG_config }}" >> ./common/arch/arm64/configs/$DEFCONFIG
+            fi
+          fi
+
+      - name: Build with retry
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 180
+          max_attempts: 3
+          retry_on: timeout
+          command: |
+            set -e
+            set -x
+            cd "$CONFIG/common"
+            export CLANG_AUTOFDO_PROFILE="$PWD/android/gki/aarch64/afdo/kernel.afdo"
+            echo "AutoFDO profile: $CLANG_AUTOFDO_PROFILE"
+            test -s "$CLANG_AUTOFDO_PROFILE"
+            chmod +x ./build_kernel.sh
+            ./build_kernel.sh "$DEFCONFIG" "$BUILD_LABEL" "${{ inputs.use_ccache }}" "$DEBUG_FRAGMENT"
+
+      - name: Package AnyKernel3
+        run: |
+          set -euo pipefail
+
+          if [ -z "${KERNEL_IMAGE:-}" ] || [ ! -f "$KERNEL_IMAGE" ]; then
+            echo "Kernel image does not exist: ${KERNEL_IMAGE:-<unset>}"
+            exit 1
+          fi
+
+          if [ -d "$CONFIG/common/anykernel" ]; then
+            AK3_DIR="$CONFIG/common/anykernel"
+          else
+            AK3_DIR="$ANYKERNEL3"
+          fi
+
+          cp -v "$KERNEL_IMAGE" "$AK3_DIR/"
+
+          TIME="$(date '+%Y%m%d-%H%M%S')"
+          echo "TIME=$TIME" >> "$GITHUB_ENV"
+
+          ZIP_NAME="${KERNEL_NAME}-${KERNEL_LOCAL_VERSION}-${BUILD_LABEL}-${TIME}-AnyKernel3.zip"
+          mkdir -p "$ARTIFACT_DIR"
+
+          (
+            cd "$AK3_DIR"
+            zip -r9 "$ARTIFACT_DIR/$ZIP_NAME" ./*
+          )
+
+          test -s "$ARTIFACT_DIR/$ZIP_NAME"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+          echo "AK3 artifact: $ARTIFACT_DIR/$ZIP_NAME"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ github.workspace }}/artifacts/${{ env.ZIP_NAME }}
+          archive: false
+          if-no-files-found: error

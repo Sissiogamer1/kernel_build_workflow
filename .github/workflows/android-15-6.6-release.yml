@@ -60,7 +60,7 @@ jobs:
       CONFIG: android15-6.6
       KERNEL_VERSION: "6.6"
       DEFCONFIG: suzumi_defconfig
-      KERNEL_SOURCE: "https://github.com/Sissiogamer1/rodin-gki-aosp.git --depth 1"
+      KERNEL_SOURCE: "https://github.com/Sissiogamer1/rodin-gki-aosp.git --depth 1 -b stable"
       CLANG_URL: "https://github.com/ZyCromerZ/Clang/releases/download/23.0.0git-20260129-release/Clang-23.0.0git-20260129.tar.gz"
       KSU_VARIANT: ${{ matrix.variant }}
       KSU_REF: ${{ matrix.ksu_ref }}

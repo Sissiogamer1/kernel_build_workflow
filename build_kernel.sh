@@ -24,13 +24,26 @@ unset ID VERSION_ID
 #   $1 = defconfig
 #   $2 = build label (e.g. Next-susfs-nomount)
 #   $3 = use ccache for legacy Make build (true/false)
+#   $4 = optional config fragment (e.g. suzumi_debug.fragment)
 KERNEL_DEFCONFIG="${1:?defconfig is required}"
 BUILD_LABEL="${2:?build label is required}"
 USING_CCACHE="${3:-false}"
+KERNEL_FRAGMENT="${4:-}"
 
 DIR="$(readlink -f .)"
 MAIN="$(readlink -f "${DIR}/..")"
 KERNEL_DIR="$DIR"
+KERNEL_FRAGMENT_PATH=""
+if [ -n "$KERNEL_FRAGMENT" ]; then
+    if [ -f "$KERNEL_DIR/arch/arm64/configs/$KERNEL_FRAGMENT" ]; then
+        KERNEL_FRAGMENT_PATH="$KERNEL_DIR/arch/arm64/configs/$KERNEL_FRAGMENT"
+    elif [ -f "$KERNEL_FRAGMENT" ]; then
+        KERNEL_FRAGMENT_PATH="$(readlink -f "$KERNEL_FRAGMENT")"
+    else
+        echo "ERROR: Config fragment not found: $KERNEL_FRAGMENT" >&2
+        exit 1
+    fi
+fi
 OUT_DIR="$MAIN/out"
 ZIMAGE_DIR="$OUT_DIR/arch/arm64/boot"
 CLANG_DIR="$MAIN/toolchains/clang"
@@ -80,6 +93,13 @@ build_with_kleaf() {
 
     rm -rf "$DIST_DIR"
     mkdir -p "$DIST_DIR"
+
+    if [ -n "$KERNEL_FRAGMENT_PATH" ]; then
+        echo "**** Bazel fallback: merging config fragment into source defconfig ****"
+        KCONFIG_CONFIG="$KERNEL_DIR/arch/arm64/configs/$KERNEL_DEFCONFIG" \
+            "$KERNEL_DIR/scripts/kconfig/merge_config.sh" -m \
+            "$KERNEL_DIR/arch/arm64/configs/$KERNEL_DEFCONFIG" "$KERNEL_FRAGMENT_PATH"
+    fi
 
     local -a bazel_cmd
     bazel_cmd=("./tools/bazel" run)
@@ -187,8 +207,18 @@ build_with_make() {
 
     echo "**** Building with $KBUILD_COMPILER_STRING ****"
     echo "**** Defconfig: $KERNEL_DEFCONFIG ****"
+    if [ -n "$KERNEL_FRAGMENT_PATH" ]; then
+        echo "**** Config fragment: $KERNEL_FRAGMENT_PATH ****"
+    fi
 
     make O="$OUT_DIR" "$KERNEL_DEFCONFIG" "${make_opts[@]}"
+    if [ -n "$KERNEL_FRAGMENT_PATH" ]; then
+        echo "**** Merging config fragment into $OUT_DIR/.config ****"
+        KCONFIG_CONFIG="$OUT_DIR/.config" \
+            "$KERNEL_DIR/scripts/kconfig/merge_config.sh" -m -O "$OUT_DIR" \
+            "$OUT_DIR/.config" "$KERNEL_FRAGMENT_PATH"
+        make O="$OUT_DIR" olddefconfig "${make_opts[@]}"
+    fi
     make -j"$(nproc --all)" O="$OUT_DIR" "${make_opts[@]}"
 
     [ -d "$KERNEL_DIR/.git" ] && git restore "$yyll1" "$yyll2" 2>/dev/null || true

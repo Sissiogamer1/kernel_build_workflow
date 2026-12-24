@@ -12,7 +12,7 @@ on:
         description: "Git source of the kernel to compile. Can append git command line options to here"
         required: false
         type: string
-        default: 'https://github.com/Sissiogamer1/rodin-gki-aosp.git --depth 1'
+        default: 'https://github.com/Sissiogamer1/rodin-gki-aosp.git --depth 1 -b stable'
       defconfig_name:
         description: "Specify defconfig name to use to compile kernel source. Must exist in ./arch/arm64/configs"
         required: true
