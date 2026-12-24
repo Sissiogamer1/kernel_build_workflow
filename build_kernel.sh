@@ -43,6 +43,9 @@ BAZEL_DISK_CACHE_DIR="${BAZEL_DISK_CACHE_DIR:-}"
 DIST_DIR="${DIST_DIR:-$MAIN/dist}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.6}"
 
+# Target devices (POCO X7 Pro and POCO X8 Pro) use Cortex-A725 cores only.
+CPU_TUNE_FLAGS="-mcpu=cortex-a725 -mtune=cortex-a725"
+
 write_image_env() {
     local image="$1"
     if [ -n "${GITHUB_ENV:-}" ]; then
@@ -155,7 +158,7 @@ build_with_make() {
             HOSTLD=ld.lld
             LLVM=1
             LLVM_IAS=1
-            KCFLAGS="-w"
+            KCFLAGS="-w $CPU_TUNE_FLAGS"
         )
     else
         make_opts=(
@@ -172,7 +175,7 @@ build_with_make() {
             HOSTLD=ld.lld
             LLVM=1
             LLVM_IAS=1
-            KCFLAGS="-w"
+            KCFLAGS="-w $CPU_TUNE_FLAGS"
         )
     fi
 
