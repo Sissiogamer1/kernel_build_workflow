@@ -663,6 +663,10 @@ jobs:
           echo "CONFIG_TCP_CONG_ADVANCED=y" >> ./common/arch/arm64/configs/$DEFCONFIG
           echo "CONFIG_TCP_CONG_BBR=y" >> ./common/arch/arm64/configs/$DEFCONFIG
           echo "CONFIG_NET_SCH_FQ=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_DEFAULT_BBR=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_DEFAULT_CUBIC=n" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_NET_SCH_DEFAULT=y" >> ./common/arch/arm64/configs/$DEFCONFIG
+          echo "CONFIG_DEFAULT_FQ=y" >> ./common/arch/arm64/configs/$DEFCONFIG
           echo "CONFIG_TCP_CONG_BIC=n" >> ./common/arch/arm64/configs/$DEFCONFIG
           echo "CONFIG_TCP_CONG_WESTWOOD=n" >> ./common/arch/arm64/configs/$DEFCONFIG
           echo "CONFIG_TCP_CONG_HTCP=n" >> ./common/arch/arm64/configs/$DEFCONFIG
@@ -773,6 +777,10 @@ jobs:
             -e TCP_CONG_ADVANCED \
             -e TCP_CONG_BBR \
             -e NET_SCH_FQ \
+            -e DEFAULT_BBR \
+            -d DEFAULT_CUBIC \
+            -e NET_SCH_DEFAULT \
+            -e DEFAULT_FQ \
             -d TCP_CONG_BIC \
             -d TCP_CONG_WESTWOOD \
             -d TCP_CONG_HTCP

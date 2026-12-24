@@ -433,6 +433,10 @@ jobs:
             -e TCP_CONG_ADVANCED \
             -e TCP_CONG_BBR \
             -e NET_SCH_FQ \
+            -e DEFAULT_BBR \
+            -d DEFAULT_CUBIC \
+            -e NET_SCH_DEFAULT \
+            -e DEFAULT_FQ \
             -d TCP_CONG_BIC \
             -d TCP_CONG_WESTWOOD \
             -d TCP_CONG_HTCP
