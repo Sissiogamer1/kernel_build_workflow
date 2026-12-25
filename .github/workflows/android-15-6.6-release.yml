@@ -336,7 +336,10 @@ jobs:
               ;;
             FinaSU)
               echo "No need to enable SusFS for FinaSU (FinaSU already embeds KSU side susfs)"
-              cd ./KernelSU
+              KERNELSU_DIR="$(realpath ./common/drivers/kernelsu)"
+              python3 "$GITHUB_WORKSPACE/.github/scripts/fix_finasu_susfs.py" \
+                "$KERNELSU_DIR/feature/path_hide.c" \
+                "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/fs/susfs.c"
               ;;
             *)
               echo "Unsupported KernelSU variant: $KSU_VARIANT" >&2

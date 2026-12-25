@@ -48,6 +48,10 @@ the throne scan through task_work.
 
 FinaSU (LyraVoid/FinaSU @ master) and BakaSU (Baka-SU/BakaSU @ main,
 formerly ReSukiSU) already embed KSU side susfs, so they need no patch.
+FinaSU also needs .github/scripts/fix_finasu_susfs.py to adapt its
+path_hide.c to the kernel SUSFS API: susfs4ksu does not provide
+susfs_is_fuse_dirent_sus_path(), and susfs_is_inode_sus_path() now takes
+only struct inode *.
 Official and xxKSU use midori's live patches; xxKSU is cloned from
 RexxSU/KernelSU at rebase after backslashxx/KernelSU was removed.
 SukiSU-Nova (SukiSU-Nova/SukiSU-Nova @ main, formerly SukiSU-Ultra)

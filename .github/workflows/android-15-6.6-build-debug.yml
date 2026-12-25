@@ -203,7 +203,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison cpio flex lz4 openssl pahole \
+            bc bison cpio flex lz4 openssl pahole python3 \
             libelf-dev libssl-dev rsync zstd
           pahole --version
 
@@ -597,7 +597,10 @@ jobs:
               ;;
             "FinaSU")
               echo "No need to enable SusFS for FinaSU (FinaSU already embeds KSU side susfs)"
-              cd ./KernelSU
+              KERNELSU_DIR="$(realpath ./common/drivers/kernelsu)"
+              python3 "$GITHUB_WORKSPACE/.github/scripts/fix_finasu_susfs.py" \
+                "$KERNELSU_DIR/feature/path_hide.c" \
+                "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/fs/susfs.c"
               ;;
             *)
               echo "Invalid KernelSU variant selected!" >&2
