@@ -5,6 +5,8 @@ permissions:
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 * * * *'
 
 concurrency:
   group: rodin-a15-6.6-release
