@@ -366,6 +366,9 @@ jobs:
               cd "$CONFIG/common"
               bash "../../gki_ksu_workflow/.github/scripts/susfs_deinlined.sh" "./50_add_susfs_in_gki-android15-6.6.patch"
               patch -p1 --fuzz=3 < deinlined.patch
+              if [ "$KSU_VARIANT" = "FinaSU" ]; then
+                python3 "$GITHUB_WORKSPACE/.github/scripts/fix_finasu_setresuid.py" ./kernel/sys.c
+              fi
               ;;
             *)
               echo "No de-inlined patch is needed for this KSU variant"
